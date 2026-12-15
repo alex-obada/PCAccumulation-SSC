@@ -1,5 +1,6 @@
 #include "pcacc/networks.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace pcacc {
@@ -45,6 +46,51 @@ void PillarEncoder::run(const float* features, int n, const Pillars& p, float* p
 }
 
 Backbone::Backbone(const std::string& models_dir, Precision p) : engine(models_dir, EngineSpec{"backbone", p, {}}) {}
+
+EgoOT::EgoOT(const std::string& models_dir, Precision p) : engine(models_dir, EngineSpec{"ego_ot", p, {}}) {}
+
+void EgoOT::run(const float* feats_s, const float* feats_t, const float* coor_s, const float* coor_t,
+                const float* max_dist, float* weighted_t, float* weights, cudaStream_t s) {
+  engine.bind("feats_s", const_cast<float*>(feats_s));
+  engine.bind("feats_t", const_cast<float*>(feats_t));
+  engine.bind("coor_s", const_cast<float*>(coor_s));
+  engine.bind("coor_t", const_cast<float*>(coor_t));
+  engine.bind("max_dist", const_cast<float*>(max_dist));
+  engine.bind("weighted_t", weighted_t);
+  engine.bind("weights", weights);
+  engine.enqueue(s);
+}
+
+namespace {
+
+EngineSpec stpn_spec(Precision p) {
+  EngineSpec s;
+  s.name = "stpn";
+  s.precision = p;
+  s.dynamic = {{"points", dims({1, 3}), dims({kStpnOptPoints, 3}), dims({kStpnMaxPoints, 3})}};
+  return s;
+}
+
+}  // namespace
+
+Stpn::Stpn(const std::string& models_dir, Precision p) : engine(models_dir, stpn_spec(p)) {}
+
+void Stpn::run(const float* bev_feats, const float* grids, const float* points, int k, float* mos, float* offset,
+               cudaStream_t s) {
+  // k = 0 (no foreground points): the caller skips STPN, like the original
+  if (k < 1) throw std::runtime_error("stpn: no points");
+  engine.bind("bev_feats", const_cast<float*>(bev_feats));
+  engine.bind("grids", const_cast<float*>(grids));
+  // one engine run per chunk of at most kStpnMaxPoints points (a single run on the selected frames)
+  for (int i = 0; i < k; i += kStpnMaxPoints) {
+    const int n = std::min(kStpnMaxPoints, k - i);
+    engine.set_shape("points", dims({n, 3}));
+    engine.bind("points", const_cast<float*>(points + size_t(i) * 3));
+    engine.bind("mos", mos + size_t(i) * 2);
+    engine.bind("offset", offset + size_t(i) * 2);
+    engine.enqueue(s);
+  }
+}
 
 void Backbone::run(const float* bev, float* bev_feats, float* fb_seg, float* geo_feats, cudaStream_t s) {
   engine.bind("bev", const_cast<float*>(bev));

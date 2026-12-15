@@ -22,6 +22,14 @@ constexpr int kNumCells = kT * kNy * kNx;         // max 4D pillars (z has a sin
 constexpr int kGeoC = 64;                         // backbone geo_feats channels (ego-motion features)
 constexpr int kSegC = 2;                          // fb_seg channels (background / foreground)
 
+// ego-motion ('skip' mode): 4 pairs frame i+1 -> anchor frame 0, 1024 sampled background pillars each
+constexpr int kEgoPairs = kT - 1;
+constexpr int kEgoPoints = 1024;
+// stpn: K foreground points (0-348k on the selected frames). Above 400k a tactic needs > 1 GB of
+// builder workspace; larger K is processed in chunks of kStpnMaxPoints (per-point outputs are independent).
+constexpr int kStpnOptPoints = 80000;
+constexpr int kStpnMaxPoints = 400000;
+
 // TensorRT profiles of the point-wise engines (pfn_a/b/c): N after preprocessing is 26k-608k on the
 // selected frames. A fixed range keeps the cached engines valid for every frame set.
 constexpr int kMaxPoints = 800000;

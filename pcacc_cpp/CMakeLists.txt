@@ -52,6 +52,9 @@ if(PCACC_WITH_TENSORRT)
   target_include_directories(pcacc_core SYSTEM PUBLIC ${TRT_INCLUDE})   # no warnings from NVIDIA headers
   target_link_libraries(pcacc_core PUBLIC ${NVINFER} ${NVONNXPARSER})
   target_compile_definitions(pcacc_core PUBLIC PCACC_WITH_TENSORRT=1)
+  # libnvinfer dlopen()s libnvinfer_builder_resource by name when it builds an engine. A RUNPATH on the
+  # executable is not searched for that, an RPATH is: without this, building engines needs LD_LIBRARY_PATH.
+  target_link_options(pcacc_core INTERFACE -Wl,--disable-new-dtags)
 endif()
 
 add_executable(pcacc src/main.cpp)
@@ -65,12 +68,12 @@ set(PCACC_TEST_DATA ${CMAKE_CURRENT_SOURCE_DIR}/data CACHE PATH "frames + refere
 set(PCACC_MODELS ${CMAKE_CURRENT_SOURCE_DIR}/models CACHE PATH ".onnx models + cached engines")
 set(PCACC_TESTS preprocess voxelize pillar_mean point_features pillar_max_concat bev)
 if(PCACC_WITH_TENSORRT)
-  list(APPEND PCACC_TESTS pfn_engines pillar_encoder backbone)
+  list(APPEND PCACC_TESTS pfn_engines pillar_encoder backbone ego_ot stpn)
 endif()
 foreach(t ${PCACC_TESTS})
   add_test(NAME ${t} COMMAND test_modules ${t} ${PCACC_TEST_DATA} ${PCACC_MODELS})
 endforeach()
 if(PCACC_WITH_TENSORRT)
   # the first run builds the engines (minutes); later runs load them from models/*.engine
-  set_tests_properties(pfn_engines pillar_encoder backbone PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
+  set_tests_properties(pfn_engines pillar_encoder backbone ego_ot stpn PROPERTIES TIMEOUT 1800 RUN_SERIAL TRUE)
 endif()

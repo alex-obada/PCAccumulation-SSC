@@ -3,7 +3,7 @@
 //
 //   test_modules <test> <data_dir> [models_dir]
 //     test = preprocess | voxelize | pillar_mean | point_features | pillar_max_concat | bev
-//            | pfn_engines | pillar_encoder | backbone (TensorRT builds only) | all
+//            | pfn_engines | pillar_encoder | backbone | ego_ot | stpn (TensorRT builds only) | all
 //     models_dir (default: <data_dir>/../models) holds the .onnx files; engines are cached there.
 // Exit code 0 = pass on every frame with a ref/ directory.
 #include <algorithm>
@@ -284,6 +284,16 @@ Backbone& backbone() {
   return b;
 }
 
+EgoOT& ego_ot() {
+  static EgoOT e(g_models, Precision::FP32);
+  return e;
+}
+
+Stpn& stpn() {
+  static Stpn e(g_models, Precision::FP32);
+  return e;
+}
+
 // each engine on its exact reference input
 void test_pfn_engines(const Ref& r, Check& ck) {
   Gpu g;
@@ -330,6 +340,54 @@ void test_backbone(const Ref& r, Check& ck) {
   std::printf("    fb_seg argmax agreement %.5f %%\n", 100 * agree);
   if (agree < 0.9999) ck.fail("argmax agreement %.5f %% < 99.99 %%", "fb_seg", 100 * agree);
 }
+
+// the 4 pairs as sampled by the original (ego_idx_* replayed torch.randperm)
+void test_ego_ot(const Ref& r, Check& ck) {
+  Gpu g;
+  auto fs = upload<float>(r.t("ego_feats_s"), g.s), ft = upload<float>(r.t("ego_feats_t"), g.s);
+  auto cs = upload<float>(r.t("ego_coor_s"), g.s), ct = upload<float>(r.t("ego_coor_t"), g.s);
+  auto md = upload<float>(r.t("ego_max_dist"), g.s);
+  DeviceBuffer<float> wt(size_t(kEgoPairs) * kEgoPoints * 3), w(size_t(kEgoPairs) * kEgoPoints);
+  ego_ot().run(fs.get(), ft.get(), cs.get(), ct.get(), md.get(), wt.get(), w.get(), g.s);
+  HostTensor rw = r.t("ego_weights"), rwt = r.t("ego_weighted_t");
+  auto got_w = w.download(w.size(), g.s), got_wt = wt.download(wt.size(), g.s);
+  expect_close_net(ck, "weights", got_w.data(), rw.as<float>(), rw.numel());
+  expect_close_net(ck, "weighted_t", got_wt.data(), rwt.as<float>(), rwt.numel());
+}
+
+void test_stpn(const Ref& r, Check& ck) {
+  Gpu g;
+  HostTensor pts = r.t("stpn_points"), rmos = r.t("stpn_mos"), roff = r.t("stpn_offset");
+  const int k = int(pts.dim(0));
+  auto feats = upload<float>(r.t("stpn_bev_feats"), g.s), grids = upload<float>(r.t("stpn_grids"), g.s);
+  auto d_pts = upload<float>(pts, g.s);
+  DeviceBuffer<float> mos(size_t(k) * 2), off(size_t(k) * 2);
+  stpn().run(feats.get(), grids.get(), d_pts.get(), k, mos.get(), off.get(), g.s);
+  auto got_mos = mos.download(mos.size(), g.s), got_off = off.download(off.size(), g.s);
+  std::printf("    K = %d foreground points\n", k);
+  expect_close_net(ck, "mos", got_mos.data(), rmos.as<float>(), rmos.numel());
+  expect_close_net(ck, "offset", got_off.data(), roff.as<float>(), roff.numel());
+  // static / moving decision per point (what the clustering uses)
+  const float* rm = rmos.as<float>();
+  size_t same = 0;
+  for (int i = 0; i < k; ++i) same += (got_mos[2 * i + 1] > got_mos[2 * i]) == (rm[2 * i + 1] > rm[2 * i]);
+  const double agree = double(same) / k;
+  std::printf("    mos argmax agreement %.5f %%\n", 100 * agree);
+  if (agree < 0.999) ck.fail("argmax agreement %.5f %% < 99.9 %%", "mos", 100 * agree);
+
+  // K > kStpnMaxPoints runs in chunks: tile the points past the limit, every copy must match the single run
+  const int copies = kStpnMaxPoints / k + 1, kt = copies * k;
+  std::vector<float> tiled(size_t(kt) * 3);
+  for (int c = 0; c < copies; ++c) std::copy_n(pts.as<float>(), size_t(k) * 3, &tiled[size_t(c) * k * 3]);
+  DeviceBuffer<float> d_tiled(tiled.size()), mos_t(size_t(kt) * 2), off_t(size_t(kt) * 2);
+  d_tiled.upload(tiled.data(), tiled.size(), g.s);
+  stpn().run(feats.get(), grids.get(), d_tiled.get(), kt, mos_t.get(), off_t.get(), g.s);
+  auto all_mos = mos_t.download(mos_t.size(), g.s);
+  std::vector<float> want(all_mos.size());
+  for (int c = 0; c < copies; ++c) std::copy(got_mos.begin(), got_mos.end(), &want[size_t(c) * k * 2]);
+  std::printf("    chunked run: K = %d (%d chunks)\n", kt, (kt + kStpnMaxPoints - 1) / kStpnMaxPoints);
+  expect_close_net(ck, "mos chunked", all_mos.data(), want.data(), want.size());
+}
 #endif
 
 const std::map<std::string, std::function<void(const Ref&, Check&)>> kTests = {
@@ -338,7 +396,8 @@ const std::map<std::string, std::function<void(const Ref&, Check&)>> kTests = {
     {"pillar_max_concat", test_pillar_max_concat}, {"bev", test_bev},
 #ifdef PCACC_WITH_TENSORRT
     {"pfn_engines", test_pfn_engines},       {"pillar_encoder", test_pillar_encoder},
-    {"backbone", test_backbone},
+    {"backbone", test_backbone},             {"ego_ot", test_ego_ot},
+    {"stpn", test_stpn},
 #endif
 };
 
