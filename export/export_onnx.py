@@ -270,13 +270,14 @@ def build_example_inputs(model, cap):
         # ego-motion: replay the sampling of each of the 4 pairs
         head = model.ego_motion_head
         k = head.ego_n_points
-        fs, ft, cs, ct, md = [], [], [], [], []
+        fs, ft, cs, ct, md, js, jt = [], [], [], [], [], [], []
         for e in cap['ego']:
             feats_s, feats_t, coor_s, coor_t, duration = e['args']
             torch.set_rng_state(e['rng'])
             i_s = sample_choice(feats_s.size(0), k)
             i_t = sample_choice(feats_t.size(0), k)
             fs.append(feats_s[i_s]); ft.append(feats_t[i_t]); cs.append(coor_s[i_s]); ct.append(coor_t[i_t])
+            js.append(i_s); jt.append(i_t)
             md.append(duration * head.ego_max_speed)
         assert len(fs) == 4, f'expected 4 ego-motion pairs, got {len(fs)}'
         perm = torch.cat([e['perm'] for e in cap['ego']])             # [4, 1024, 1024]
@@ -285,7 +286,8 @@ def build_example_inputs(model, cap):
         ex['ego_ot'] = dict(feats_s=torch.stack(fs), feats_t=torch.stack(ft), coor_s=torch.stack(cs), coor_t=coor_t,
                             max_dist=torch.tensor(md, dtype=torch.float32, device=coor_t.device),
                             ref=(perm @ coor_t / (w_ref[..., None] + EPS_WEIGHTS), w_ref),
-                            ref_poses=torch.stack([e['pose'] for e in cap['ego']]))
+                            ref_poses=torch.stack([e['pose'] for e in cap['ego']]),
+                            idx_s=torch.stack(js), idx_t=torch.stack(jt))   # sampled rows of each candidate list
         # stpn
         if 'stpn' not in cap:
             ex['stpn'] = None

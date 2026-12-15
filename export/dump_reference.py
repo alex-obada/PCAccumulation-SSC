@@ -28,6 +28,18 @@ a directory  <out>/<seq>_<frame>/  with files in the common/binio.py format:
     poses_est.bin    [5, 4, 4] f32           ego-motion estimate
     mos_label.bin    [N] i32,  offset_est.bin [N, 2] f32,  inst_label.bin [N] i32   final outputs
 
+    ego_ot engine (4 pairs: source = frame i+1, target = anchor frame 0), as sampled by the original:
+    ego_feats_s.bin / ego_feats_t.bin [4, 1024, 64] f32,  ego_coor_s.bin / ego_coor_t.bin [4, 1024, 3] f32,
+    ego_max_dist.bin [4] f32            engine inputs
+    ego_weighted_t.bin [4, 1024, 3] f32, ego_weights.bin [4, 1024] f32   original outputs (from its perm)
+    ego_pair_poses.bin [4, 4, 4] f32    original pose of each pair (Kabsch on the above)
+    ego_idx_s.bin / ego_idx_t.bin [4, 1024] i32   sampled rows of the background candidate lists
+                                                  (torch.randperm, replayed; for ego_motion.cu)
+    stpn engine (only if STPN ran, i.e. there were foreground points):
+    stpn_bev_feats.bin [1, 5, 32, 288, 288] f32 (~53 MB), stpn_grids.bin [4, 288, 288, 2] f32,
+    stpn_points.bin [K, 3] f32          engine inputs
+    stpn_mos.bin [K, 2] f32, stpn_offset.bin [K, 2] f32   original outputs
+
 Usage:
     python export/dump_reference.py                        # inputs for all frames, ref for 3
     python export/dump_reference.py --ref 0 50 100 --only-ref
@@ -47,7 +59,7 @@ from common.binio import write_bin
 from common.reference import (build_config, read_frame_list, load_frame, frame_id, make_preprocessor,
                               prepare_batch)
 from models.pillar_encoder import scatter_point_pillar
-from export_onnx import load_model, run_and_capture, pfn_point_features, PfnA, PfnB, PfnC
+from export_onnx import load_model, run_and_capture, build_example_inputs, pfn_point_features, PfnA, PfnB, PfnC
 
 
 def frame_dir(out, rel):
@@ -104,7 +116,24 @@ def dump_ref(d, model, batch):
     w('mos_label', res['mos_est'].argmax(1))
     w('offset_est', res['offset_est'])
     w('inst_label', res['inst_labels_est'])
-    return raw_points.shape[0], coordinates.shape[0]
+
+    # exact inputs / outputs of the ego_ot and stpn engines (replays the original's random sampling)
+    ex = build_example_inputs(model, cap)
+    e = ex['ego_ot']
+    for name in ['feats_s', 'feats_t', 'coor_s', 'coor_t', 'max_dist', 'idx_s', 'idx_t']:
+        w('ego_' + name, e[name])
+    w('ego_weighted_t', e['ref'][0])
+    w('ego_weights', e['ref'][1])
+    w('ego_pair_poses', e['ref_poses'])
+    k = 0
+    if ex['stpn'] is not None:
+        st = ex['stpn']
+        for name in ['bev_feats', 'grids', 'points']:
+            w('stpn_' + name, st[name])
+        w('stpn_mos', st['ref'][0])
+        w('stpn_offset', st['ref'][1])
+        k = st['points'].shape[0]
+    return raw_points.shape[0], coordinates.shape[0], k
 
 
 def main():
@@ -143,8 +172,8 @@ def main():
         dump_inputs(d, f)
         msg = f'[{i:3d}] {frame_id(rel)}  raw {f["raw_points"].shape[0]}'
         if i in args.ref:
-            n, m = dump_ref(d, model, prepare_batch(ds, f))
-            msg += f'  ref: N {n}  M {m}'
+            n, m, k = dump_ref(d, model, prepare_batch(ds, f))
+            msg += f'  ref: N {n}  M {m}  K {k}'
         print(msg, flush=True)
 
     with open(os.path.join(args.out, 'frames.txt'), 'w') as fl:
