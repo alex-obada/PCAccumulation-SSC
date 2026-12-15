@@ -15,6 +15,10 @@ compared side by side (Python V0, the C++/CUDA variants V1..V5, laptop or Jetson
                   poses.bin        float32 [T,4,4]  estimated ego poses, sweep t -> anchor
                   time_indice.bin  int32   [N]      sweep index 0..T-1 (optional: enables the
                                                     "sweep" coloring and ego compensation)
+                  rec_points.bin   float32 [N, 3]   optional: accumulated point cloud, i.e. every
+                                                    sweep in the anchor frame with ego motion AND
+                                                    each object's own motion (TubeNet) undone;
+                                                    without it moving objects stay smeared
   timing CSV    benchmark CSV, schema variant,device,precision,frame,pass,stage,ms,n_points,
                 n_pillars,n_fg_points (frame '000/0005' matches outputs folder '000_0005');
                 the median over passes is shown.
@@ -78,7 +82,7 @@ class OutputsRun:
         if not os.path.isfile(os.path.join(d, 'points.bin')):
             return None
         out: dict[str, np.ndarray | None] = {'points': read_bin(os.path.join(d, 'points.bin'))[:, :3]}
-        for name in ('mos_label', 'inst_label', 'poses', 'time_indice'):
+        for name in ('mos_label', 'inst_label', 'poses', 'time_indice', 'rec_points'):
             p = os.path.join(d, name + '.bin')
             out[name] = read_bin(p) if os.path.isfile(p) else None
         for name in ('mos_label', 'inst_label', 'time_indice'):         # labels may be stored as float
@@ -150,6 +154,23 @@ def compensated(data):
         return pts
     R, tr = poses[t, :3, :3], poses[t, :3, 3]
     return np.einsum('nij,nj->ni', R, pts) + tr
+
+
+# how the points of the 5 sweeps are placed
+PLACEMENTS = [('Accumulated (ego + object motion)', 'accumulated'),
+              ('Ego-motion compensated only (moving objects smeared)', 'ego'),
+              ('Raw (sensor frame of each sweep)', 'raw')]
+
+
+def placed_points(data, placement):
+    """Points to draw. 'accumulated' = the pipeline's final point cloud (rec_points: ego motion and,
+    for every detected object, its own motion undone by TubeNet), falling back to ego-only
+    compensation when a run has no rec_points.bin."""
+    if placement == 'accumulated' and data.get('rec_points') is not None and len(data['rec_points']) == len(data['points']):
+        return data['rec_points'][:, :3]
+    if placement == 'raw':
+        return data['points']
+    return compensated(data)
 
 
 # ----------------------------------------------------------------------------- charts
@@ -245,7 +266,7 @@ class Viewer:
         self.frames = sorted(fr)
         self.idx = min(max(start, 0), len(self.frames) - 1)
         self.run_i, self.other_i, self.mode = 0, min(1, len(outputs) - 1), 'segmentation'
-        self.compensate, self.anchor_only = True, False
+        self.placement, self.anchor_only = 'accumulated', False
         self.playing, self.play_fps, self._last_tick = False, 5.0, 0.0
         self.point_size = point_size
         self._camera_set = False
@@ -314,10 +335,12 @@ class Viewer:
             self.other_box.selected_index = self.other_i
             self.other_box.set_on_selection_changed(lambda _t, i: self._set('other_i', i))
             p.add_child(self.other_box)
-        cb = gui.Checkbox('Ego-motion compensated (estimated poses)')
-        cb.checked = self.compensate
-        cb.set_on_checked(lambda c: self._set('compensate', c))
-        p.add_child(cb)
+        p.add_child(gui.Label('Points placed'))
+        pl = self.placement_box = gui.Combobox()
+        for text, _ in PLACEMENTS:
+            pl.add_item(text)
+        pl.set_on_selection_changed(lambda _t, i: self._set('placement', PLACEMENTS[i][1]))
+        p.add_child(pl)
         cb2 = gui.Checkbox('Anchor sweep only')
         cb2.set_on_checked(lambda c: self._set('anchor_only', c))
         p.add_child(cb2)
@@ -441,7 +464,7 @@ class Viewer:
         data = self.outputs[self.run_i].load(frame) if self.outputs else None
         if data is not None:
             other = self.outputs[self.other_i].load(frame) if len(self.outputs) > 1 else None
-            pts = compensated(data) if self.compensate else data['points']
+            pts = placed_points(data, self.placement)
             col = colorize(data, self.mode, other)
             keep = np.ones(len(pts), bool)
             if self.anchor_only and data['time_indice'] is not None:
@@ -449,7 +472,7 @@ class Viewer:
             pcd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts[keep].astype(np.float64)))
             pcd.colors = o3d.utility.Vector3dVector(np.power(col[keep], 2.2))   # sRGB -> linear
             sc.add_geometry('pcd', pcd, self.mat)
-            if data['poses'] is not None and self.compensate:
+            if data['poses'] is not None and self.placement != 'raw':
                 origins = data['poses'][:, :3, 3].astype(np.float64)
                 ls = o3d.geometry.LineSet(o3d.utility.Vector3dVector(origins),
                                           o3d.utility.Vector2iVector([[k, k + 1] for k in range(len(origins) - 1)]))
@@ -475,6 +498,8 @@ class Viewer:
                                 f'{100 * (mos == other["mos_label"]).mean():.3f} %')
                 else:
                     info.append('other run has different input points: cannot compare')
+            if self.placement == 'accumulated' and data['rec_points'] is None:
+                info.append('(no rec_points.bin in this run: ego-only compensation, moving objects smeared)')
             if self.mode == 'sweep' and data['time_indice'] is None:
                 info.append('(no time_indice.bin in this run: sweep coloring unavailable)')
         else:
@@ -527,6 +552,8 @@ def main():
     ap.add_argument('--frame', type=int, default=0, help='start at this frame index')
     ap.add_argument('--point-size', type=float, default=2.0)
     ap.add_argument('--color', default='segmentation', choices=[m for _, m in Viewer.MODES])
+    ap.add_argument('--placement', default='accumulated', choices=[m for _, m in PLACEMENTS],
+                    help='accumulated = ego + object motion undone (default), ego = ego-motion only, raw')
     ap.add_argument('--screenshot', help='render the start frame to this PNG and exit')
     args = ap.parse_args()
 
@@ -544,6 +571,8 @@ def main():
         v = Viewer(outputs, timing, start=args.frame, point_size=args.point_size)
         v.mode_box.selected_index = [m for _, m in Viewer.MODES].index(args.color)
         v._set('mode', args.color)
+        v.placement_box.selected_index = [m for _, m in PLACEMENTS].index(args.placement)
+        v._set('placement', args.placement)
     except Exception:                     # the GUI app would otherwise keep the process alive
         traceback.print_exc()
         os._exit(1)

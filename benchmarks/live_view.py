@@ -9,8 +9,9 @@ drawing the previous frame, new frames are skipped, so the benchmark never waits
 Layout:
   INPUT   the sweeps as loaded from disk, colored by sweep; points removed by crop + ground
           removal are dim; the box is the crop region
-  OUTPUT  pipeline result, ego-motion compensated: static / moving + object ID (or motion only,
-          or sweep); white line = estimated ego trajectory
+  OUTPUT  pipeline result, accumulated (ego motion + each object's motion from TubeNet undone, so
+          moving objects are not smeared; ego-only compensation selectable): static / moving +
+          object ID (or motion only, or sweep); white line = estimated ego trajectory
   panel   benchmark progress, Pause / Step, input + output statistics, per-stage latency of this
           frame, e2e latency over the frames, running median / FPS
 
@@ -83,7 +84,7 @@ class LiveViewClient:
 
 
 def frame_message(*, fid, pass_idx, passes, frame_idx, n_frames, stages, sizes, raw_points, raw_time,
-                  keep, crop, points, time_indice, mos_label, inst_label, poses):
+                  keep, crop, points, time_indice, mos_label, inst_label, poses, rec_points=None):
     """Plain numpy/float message for one frame (built outside the timed region)."""
     return {
         'fid': fid, 'pass': pass_idx, 'passes': passes, 'i': frame_idx, 'n': n_frames,
@@ -97,6 +98,7 @@ def frame_message(*, fid, pass_idx, passes, frame_idx, n_frames, stages, sizes, 
         'mos_label': np.asarray(mos_label, dtype=np.int64).reshape(-1),
         'inst_label': np.asarray(inst_label, dtype=np.int64).reshape(-1),
         'poses': np.asarray(poses, dtype=np.float32),
+        'rec_points': None if rec_points is None else np.ascontiguousarray(rec_points[:, :3], dtype=np.float32),
     }
 
 
@@ -126,6 +128,7 @@ class _LiveWindow:
         self.run = V.TimingRun(key)
         title = self.run.label
         self.msg, self.out_mode, self.show_removed, self.done_text = None, 'segmentation', True, None
+        self.placement = 'accumulated'
         self._active_view, self._synced_mat = None, None          # camera link state
 
         app = gui.Application.instance
@@ -143,7 +146,7 @@ class _LiveWindow:
             w.add_child(sw)
             self.views.append(sw)
         self.headers = [gui.Label('INPUT  sweeps as loaded\ndim = removed by crop + ground removal, box = crop'),
-                        gui.Label('OUTPUT  pipeline result\nego-motion compensated')]
+                        gui.Label('OUTPUT  pipeline result\naccumulated (ego + object motion)')]
         for h in self.headers:
             h.background_color = gui.Color(0.07, 0.07, 0.07, 0.8)
             w.add_child(h)
@@ -178,6 +181,12 @@ class _LiveWindow:
             box.add_item(text)
         box.set_on_selection_changed(lambda _t, i: self._set_mode(self.OUT_MODES[i][1]))
         p.add_child(box)
+        p.add_child(gui.Label('Output points placed'))
+        pl = gui.Combobox()
+        for text, _ in V.PLACEMENTS:
+            pl.add_item(text)
+        pl.set_on_selection_changed(lambda _t, i: self._set_placement(V.PLACEMENTS[i][1]))
+        p.add_child(pl)
         cb = gui.Checkbox('Input: show removed points')
         cb.checked = True
         cb.set_on_checked(self._set_removed)
@@ -269,6 +278,13 @@ class _LiveWindow:
 
     def _set_mode(self, m):
         self.out_mode = m
+        self._draw(charts=False)
+
+    def _set_placement(self, pl):
+        self.placement = pl
+        self.headers[1].text = 'OUTPUT  pipeline result\n' + {
+            'accumulated': 'accumulated (ego + object motion)', 'ego': 'ego-motion compensated only',
+            'raw': 'raw (sensor frame of each sweep)'}[pl]
         self._draw(charts=False)
 
     def _set_removed(self, c):
@@ -401,17 +417,18 @@ class _LiveWindow:
         for g in ('pcd', 'traj'):
             if sc.has_geometry(g):
                 sc.remove_geometry(g)
-        data = {k: m[k] for k in ('points', 'mos_label', 'inst_label', 'poses', 'time_indice')}
-        pts = V.compensated(data)
+        data = {k: m.get(k) for k in ('points', 'mos_label', 'inst_label', 'poses', 'time_indice', 'rec_points')}
+        pts = V.placed_points(data, self.placement)
         col = V.colorize(data, self.out_mode)
         pc = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pts.astype(np.float64)))
         pc.colors = o3d.utility.Vector3dVector(np.power(col, 2.2))
         sc.add_geometry('pcd', pc, self.mat)
-        org = m['poses'][:, :3, 3].astype(np.float64)
-        ls = o3d.geometry.LineSet(o3d.utility.Vector3dVector(org),
-                                  o3d.utility.Vector2iVector([[k, k + 1] for k in range(len(org) - 1)]))
-        ls.paint_uniform_color([1.0, 1.0, 1.0])
-        sc.add_geometry('traj', ls, self.line_mat)
+        if self.placement != 'raw':
+            org = m['poses'][:, :3, 3].astype(np.float64)
+            ls = o3d.geometry.LineSet(o3d.utility.Vector3dVector(org),
+                                      o3d.utility.Vector2iVector([[k, k + 1] for k in range(len(org) - 1)]))
+            ls.paint_uniform_color([1.0, 1.0, 1.0])
+            sc.add_geometry('traj', ls, self.line_mat)
 
         if not getattr(self, '_camera_set', False):
             bbox = o3d.geometry.AxisAlignedBoundingBox([-36, -36, -3], [36, 36, 6])

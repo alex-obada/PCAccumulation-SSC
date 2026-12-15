@@ -117,6 +117,8 @@ def save_outputs(d, batch, out):
     write_bin(os.path.join(d, 'inst_label.bin'), out['inst_labels_est'].cpu().numpy())
     write_bin(os.path.join(d, 'points.bin'), batch['input_points'].numpy())
     write_bin(os.path.join(d, 'time_indice.bin'), batch['time_indice'][:, -1].numpy().astype(np.int32))   # sweep 0..T-1
+    # accumulated cloud: sweeps in the anchor frame, ego motion + each object's motion (TubeNet) undone
+    write_bin(os.path.join(d, 'rec_points.bin'), out['rec_est'].float().cpu().numpy())
 
 
 def compare_outputs(d, batch, out):
@@ -235,7 +237,8 @@ def main():
                     crop=(ds.crop_xy, ds.crop_z_min, ds.crop_z_max), points=batch['input_points'].numpy(),
                     time_indice=batch['time_indice'][:, -1].numpy(), mos_label=out['mos_est'].argmax(1).cpu().numpy(),
                     inst_label=out['inst_labels_est'].cpu().numpy(),
-                    poses=out['ego_motion_est'][0].float().cpu().numpy()))
+                    poses=out['ego_motion_est'][0].float().cpu().numpy(),
+                    rec_points=out['rec_est'].float().cpu().numpy()))
             if (i + 1) % 25 == 0 or i + 1 == len(frames):
                 print(f'  pass {p + 1}/{args.passes}  frame {i + 1}/{len(frames)}  e2e {st["e2e"]:.1f} ms')
 
