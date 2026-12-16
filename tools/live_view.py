@@ -265,6 +265,7 @@ class _LiveWindow:
 
     def _on_close(self):
         self.paused.clear()                 # never leave the benchmark blocked
+        self.V.exit_now()                   # skip Open3D's shutdown, which crashes on this system (see viewer.py)
         return True
 
     def _toggle_pause(self):
