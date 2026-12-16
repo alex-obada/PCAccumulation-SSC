@@ -76,4 +76,59 @@ void gather_concat(const float* net, const float* pmax, int channels, int n, con
 void scatter_bev(const float* pillar_feats, const float* mean, const Pillars& p, float* bev, float* occ,
                  float* mean_map, cudaStream_t s);
 
+// ---------------------------------------------------------------- ego_motion.cu (module 5, before ego_ot)
+// Inputs of the ego_ot engine for the 4 pairs (source = sweep i+1, target = anchor sweep 0), as in
+// EgoMotionHead: candidates = occupied BEV cells whose fb_seg argmax is background, in raster order
+// (y * Nx + x); each pair draws 1024 of them per side (the anchor list is drawn again for every pair),
+// or repeats the last one when there are fewer. Features = geo_feats, coordinates = point-mean map.
+struct EgoInputs {             // device buffers, [kEgoPairs, kEgoPoints, ...]
+  float* feats_s;              // [4, 1024, 64]
+  float* feats_t;              // [4, 1024, 64]
+  float* coor_s;               // [4, 1024, 3]
+  float* coor_t;               // [4, 1024, 3]
+};
+
+class EgoSampler {
+ public:
+  EgoSampler();
+  // Returns the number of candidates per sweep (synchronizes once). replay_idx (host, optional):
+  // [2][4][1024] positions in the candidate lists (sources, then targets) to use instead of a random
+  // draw, e.g. the reference's torch.randperm draws. seed: random draw, deterministic for a given seed.
+  void run(const float* occ, const float* fb_seg, const float* geo_feats, const float* mean_map, uint64_t seed,
+           const int32_t* replay_idx, const EgoInputs& out, int* counts, cudaStream_t s);   // counts: kT ints
+  static constexpr int kSamplings = 2 * 4;   // 4 sources + 4 targets
+
+ private:
+  DeviceBuffer<int> cells_, counts_, idx_, seg_vals_, seg_vals_sorted_;
+  DeviceBuffer<uint64_t> seg_keys_, seg_keys_sorted_;
+  DeviceBuffer<uint8_t> flags_, temp_;
+  DeviceBuffer<int> n_sel_;
+};
+
+// ---------------------------------------------------------------- warp.cu (modules 6-7, around stpn)
+// Poses: host, row-major [kT][4][4], sweep t -> anchor frame (pose 0 = identity).
+
+// warp grids of sweeps 1..T-1 [T-1, Ny, Nx, 2] (MotionNet.get_transformed_grid of inv(pose_t))
+void warp_grids(const float* poses, float* grids, cudaStream_t s);
+
+// Points of every sweep moved into the anchor frame, and the foreground points (fb_seg argmax of the
+// point's pillar = 1) compacted in input order: the K points STPN decodes.
+class PointSelector {
+ public:
+  explicit PointSelector(int max_points);
+  // transformed [N, 3], fg_points [K, 3], fg_idx [K] (index of each one in the N points); returns K (synchronizes)
+  int run(const float4* points, int n, const Pillars& p, const float* fb_seg, const float* poses, float* transformed,
+          float* fg_points, int* fg_idx, cudaStream_t s);
+
+ private:
+  int max_points_;
+  DeviceBuffer<uint8_t> flags_, temp_;
+  DeviceBuffer<int> d_count_;
+};
+
+// STPN outputs of the K foreground points -> per point: mos_label [N] (1 = moving) and offset [N, 2];
+// the other points are static with offset 0 (like full_mos / full_offset in MotionNet.forward).
+void scatter_motion(const float* mos, const float* offset, const int* fg_idx, int k, int n, int* mos_label,
+                    float* offset_full, cudaStream_t s);
+
 }  // namespace pcacc

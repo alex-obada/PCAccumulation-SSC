@@ -25,6 +25,10 @@ constexpr int kSegC = 2;                          // fb_seg channels (background
 // ego-motion ('skip' mode): 4 pairs frame i+1 -> anchor frame 0, 1024 sampled background pillars each
 constexpr int kEgoPairs = kT - 1;
 constexpr int kEgoPoints = 1024;
+// max transport distance per pair: (i + 1) / freq * max_speed = 3, 6, 9, 12 m (freq 10 Hz, 30 m/s)
+constexpr float kEgoFreq = 10.f, kEgoMaxSpeed = 30.f;
+// STPN only runs with more than this many foreground points (MIN_POINTS in models/motionnet.py)
+constexpr int kMinPoints = 15;
 // stpn: K foreground points (0-348k on the selected frames). Above 400k a tactic needs > 1 GB of
 // builder workspace; larger K is processed in chunks of kStpnMaxPoints (per-point outputs are independent).
 constexpr int kStpnOptPoints = 80000;

@@ -3,7 +3,9 @@
 //
 //   test_modules <test> <data_dir> [models_dir]
 //     test = preprocess | voxelize | pillar_mean | point_features | pillar_max_concat | bev
-//            | pfn_engines | pillar_encoder | backbone | ego_ot | stpn (TensorRT builds only) | all
+//            | kabsch | warp_grids | point_select
+//            | pfn_engines | pillar_encoder | backbone | ego_ot | stpn | ego_sampling | pipeline (TensorRT builds only)
+//            | all
 //     models_dir (default: <data_dir>/../models) holds the .onnx files; engines are cached there.
 // Exit code 0 = pass on every frame with a ref/ directory.
 #include <algorithm>
@@ -13,14 +15,17 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "pcacc/config.hpp"
 #include "pcacc/cuda_utils.hpp"
+#include "pcacc/kabsch.hpp"
 #include "pcacc/modules.hpp"
 #include "pcacc/pointcloud_io.hpp"
 #ifdef PCACC_WITH_TENSORRT
 #include "pcacc/networks.hpp"
+#include "pcacc/pipeline.hpp"
 #endif
 
 namespace fs = std::filesystem;
@@ -67,6 +72,47 @@ void expect_eq(Check& ck, const std::string& what, long long a, long long b) {
 }
 
 int key_of(int y, int x, int t) { return (t * kNy + y) * kNx + x; }
+
+// adjusted Rand index of two labelings (partition agreement, independent of the label numbers)
+double adjusted_rand(const int32_t* a, const int32_t* b, size_t n) {
+  std::map<std::pair<int, int>, double> nij;
+  std::map<int, double> ai, bj;
+  for (size_t i = 0; i < n; ++i) ++nij[{a[i], b[i]}], ++ai[a[i]], ++bj[b[i]];
+  auto c2 = [](double x) { return x * (x - 1) / 2; };
+  double sij = 0, sa = 0, sb = 0;
+  for (auto& [k, v] : nij) sij += c2(v);
+  for (auto& [k, v] : ai) sa += c2(v);
+  for (auto& [k, v] : bj) sb += c2(v);
+  const double expected = sa * sb / c2(double(n)), max_index = (sa + sb) / 2;
+  return max_index == expected ? 1.0 : (sij - expected) / (max_index - expected);
+}
+
+// labels: fraction identical + ARI; fails below the given thresholds
+void expect_labels(Check& ck, const std::string& what, const int32_t* got, const int32_t* ref, size_t n,
+                   double min_same, double min_ari) {
+  size_t same = 0;
+  int kg = 0, kr = 0;
+  for (size_t i = 0; i < n; ++i) same += got[i] == ref[i], kg = std::max(kg, got[i]), kr = std::max(kr, ref[i]);
+  const double frac = n ? double(same) / n : 1.0, ari = adjusted_rand(got, ref, n);
+  std::printf("    %-22s n=%-9zu identical %.4f %%  ARI %.5f  (max label %d, ref %d)\n", what.c_str(), n, 100 * frac,
+              ari, kg, kr);
+  if (frac < min_same) ck.fail("identical %.4f %% < %.4f %%", what, 100 * frac, 100 * min_same);
+  if (ari < min_ari) ck.fail("ARI %.5f < %.5f", what, ari, min_ari);
+}
+
+// estimated poses [5, 4, 4]: max translation / rotation-element difference
+void expect_poses(Check& ck, const std::string& what, const float* got, const float* ref, int n, double max_t,
+                  double max_r) {
+  double dt = 0, dr = 0;
+  for (int p = 0; p < n; ++p)
+    for (int r = 0; r < 3; ++r) {
+      for (int c = 0; c < 3; ++c) dr = std::max(dr, std::fabs(double(got[16 * p + 4 * r + c]) - ref[16 * p + 4 * r + c]));
+      dt = std::max(dt, std::fabs(double(got[16 * p + 4 * r + 3]) - ref[16 * p + 4 * r + 3]));
+    }
+  std::printf("    %-22s max translation diff %.3g m, max rotation-element diff %.3g\n", what.c_str(), dt, dr);
+  if (dt > max_t) ck.fail("translation diff %.3g m > %.3g m", what, dt, max_t);
+  if (dr > max_r) ck.fail("rotation diff %.3g > %.3g", what, dr, max_r);
+}
 
 // ---------------------------------------------------------------- per-frame fixture
 struct Ref {
@@ -270,6 +316,44 @@ void test_bev(const Ref& r, Check& ck) {
   expect_eq(ck, "occupied cells != M", n_occ, m);
 }
 
+
+// weighted Kabsch on the exact ego_ot reference outputs
+void test_kabsch(const Ref& r, Check& ck) {
+  HostTensor cs = r.t("ego_coor_s"), wt = r.t("ego_weighted_t"), w = r.t("ego_weights");
+  const bool valid[kEgoPairs] = {true, true, true, true};
+  float poses[kT * 16];
+  ego_poses(cs.as<float>(), wt.as<float>(), w.as<float>(), valid, poses);
+  expect_poses(ck, "pair poses", poses + 16, r.t("ego_pair_poses").as<float>(), kEgoPairs, 1e-5, 1e-5);
+  expect_poses(ck, "poses_est", poses, r.t("poses_est").as<float>(), kT, 1e-5, 1e-5);
+}
+
+void test_warp_grids(const Ref& r, Check& ck) {
+  if (!fs::exists(r.dir + "/ref/stpn_grids.bin")) return;   // STPN did not run on this frame
+  Gpu g;
+  HostTensor poses = r.t("poses_est"), ref = r.t("stpn_grids");
+  DeviceBuffer<float> grids(ref.numel());
+  warp_grids(poses.as<float>(), grids.get(), g.s);
+  auto got = grids.download(grids.size(), g.s);
+  expect_close(ck, "grids", got.data(), ref.as<float>(), ref.numel(), 1e-5, 1e-6);
+}
+
+// reference points, poses and fb_seg -> the points STPN decodes (count, order, coordinates)
+void test_point_select(const Ref& r, Check& ck) {
+  if (!fs::exists(r.dir + "/ref/stpn_points.bin")) return;
+  PillarFixture fx(r);
+  auto seg = upload<float>(r.t("fb_seg"), fx.g.s);
+  DeviceBuffer<float> tr(size_t(fx.n) * 3), fg(size_t(fx.n) * 3);
+  DeviceBuffer<int> idx(fx.n);
+  int k = PointSelector(fx.n).run(fx.pts.get(), fx.n, fx.p, seg.get(), r.t("poses_est").as<float>(), tr.get(),
+                                  fg.get(), idx.get(), fx.g.s);
+  HostTensor ref = r.t("stpn_points");
+  expect_eq(ck, "K", k, ref.dim(0));
+  std::printf("    K %d (ref %lld)\n", k, (long long)ref.dim(0));
+  if (k != ref.dim(0)) return;
+  auto got = fg.download(size_t(k) * 3, fx.g.s);
+  expect_close(ck, "fg points", got.data(), ref.as<float>(), ref.numel(), 1e-6, 1e-5);
+}
+
 #ifdef PCACC_WITH_TENSORRT
 // ---------------------------------------------------------------- TensorRT modules (strict fp32)
 std::string g_models;
@@ -388,16 +472,77 @@ void test_stpn(const Ref& r, Check& ck) {
   std::printf("    chunked run: K = %d (%d chunks)\n", kt, (kt + kStpnMaxPoints - 1) / kStpnMaxPoints);
   expect_close_net(ck, "mos chunked", all_mos.data(), want.data(), want.size());
 }
+
+// the reference's sampled positions [2][4][1024] (sources, then targets)
+std::vector<int32_t> replay_indices(const Ref& r) {
+  HostTensor s = r.t("ego_idx_s"), t = r.t("ego_idx_t");
+  std::vector<int32_t> idx(s.as<int32_t>(), s.as<int32_t>() + s.numel());
+  idx.insert(idx.end(), t.as<int32_t>(), t.as<int32_t>() + t.numel());
+  return idx;
+}
+
+// background candidates + gather with the replayed draws -> the exact ego_ot inputs of the original
+void test_ego_sampling(const Ref& r, Check& ck) {
+  PillarFixture fx(r);
+  constexpr size_t hw = size_t(kNy) * kNx;
+  const int m = fx.p.num;
+  DeviceBuffer<float> pmax(size_t(m) * kC), mean(size_t(m) * 3), bev(kT * kC * hw), occ(kT * hw),
+      mean_map(kT * 3 * hw), feats(kT * kC * hw), seg_cpp(kT * kSegC * hw), geo(kT * kGeoC * hw);
+  auto net = upload<float>(r.t("pfn_c_out"), fx.g.s);
+  pillar_max(net.get(), kC, fx.p, pmax.get(), fx.g.s);
+  pillar_mean(fx.pts.get(), fx.p, mean.get(), fx.g.s);
+  scatter_bev(pmax.get(), mean.get(), fx.p, bev.get(), occ.get(), mean_map.get(), fx.g.s);
+  auto ref_bev = upload<float>(r.t("bev"), fx.g.s);
+  backbone().run(ref_bev.get(), feats.get(), seg_cpp.get(), geo.get(), fx.g.s);   // geo_feats
+  auto seg = upload<float>(r.t("fb_seg"), fx.g.s);
+
+  const size_t pairs = size_t(kEgoPairs) * kEgoPoints;
+  DeviceBuffer<float> fs(pairs * kGeoC), ft(pairs * kGeoC), cs(pairs * 3), ct(pairs * 3);
+  auto idx = replay_indices(r);
+  int counts[kT];
+  EgoSampler().run(occ.get(), seg.get(), geo.get(), mean_map.get(), 0, idx.data(),
+                   EgoInputs{fs.get(), ft.get(), cs.get(), ct.get()}, counts, fx.g.s);
+  std::printf("    background candidates per sweep: %d %d %d %d %d\n", counts[0], counts[1], counts[2], counts[3],
+              counts[4]);
+  for (auto [buf, name, net_tol] : {std::tuple{&cs, "ego_coor_s", false}, std::tuple{&ct, "ego_coor_t", false},
+                                    std::tuple{&fs, "ego_feats_s", true}, std::tuple{&ft, "ego_feats_t", true}}) {
+    HostTensor ref = r.t(name);
+    auto got = buf->download(buf->size(), fx.g.s);
+    if (net_tol) expect_close_net(ck, name, got.data(), ref.as<float>(), ref.numel());
+    else expect_close(ck, name, got.data(), ref.as<float>(), ref.numel());
+  }
+}
+
+// the whole pipeline on the raw frame, ego-motion draws replayed: poses and motion labels
+void test_pipeline(const Ref& r, Check& ck) {
+  static Pipeline pipe(1 << 20, g_models, Precision::FP32);
+  Frame f = load_frame(r.dir);
+  pipe.set_ego_replay(replay_indices(r));
+  FrameResult res = pipe.run(f);
+  pipe.set_ego_replay({});
+  const int n = res.n_points;
+  std::printf("    N %d  fg %d  moving %d  e2e %.1f ms\n", n, res.n_fg, res.n_moving, res.e2e_ms());
+  HostTensor rmos = r.t("mos_label");
+  expect_eq(ck, "N", n, rmos.dim(0));
+  if (n != rmos.dim(0)) return;
+  expect_poses(ck, "poses", res.poses, r.t("poses_est").as<float>(), kT, 0.01, 1e-3);   // within 1 cm
+  std::vector<int32_t> mos(n);
+  CUDA_CHECK(cudaMemcpy(mos.data(), pipe.mos_label(), sizeof(int) * n, cudaMemcpyDeviceToHost));
+  expect_labels(ck, "mos_label", mos.data(), rmos.as<int32_t>(), n, 0.99, 0.0);
+}
 #endif
 
 const std::map<std::string, std::function<void(const Ref&, Check&)>> kTests = {
     {"preprocess", test_preprocess},         {"voxelize", test_voxelize},
     {"pillar_mean", test_pillar_mean},       {"point_features", test_point_features},
     {"pillar_max_concat", test_pillar_max_concat}, {"bev", test_bev},
+    {"kabsch", test_kabsch},                 {"warp_grids", test_warp_grids},
+    {"point_select", test_point_select},
 #ifdef PCACC_WITH_TENSORRT
     {"pfn_engines", test_pfn_engines},       {"pillar_encoder", test_pillar_encoder},
     {"backbone", test_backbone},             {"ego_ot", test_ego_ot},
-    {"stpn", test_stpn},
+    {"stpn", test_stpn},                     {"ego_sampling", test_ego_sampling},
+    {"pipeline", test_pipeline},
 #endif
 };
 
