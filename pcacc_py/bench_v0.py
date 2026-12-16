@@ -1,5 +1,7 @@
 """V0 speed benchmark: the original PyTorch model on the selected real frames.
 
+Usually started as `python bench.py run --backend python ...` (same options as the C++ backend).
+
 Writes results/<variant>_<precision>_<device>.csv with one row per (frame, pass, stage),
 in the same schema the C++ benchmark will write, plus a matching _meta.json (precision in the name,
 so tf32 and fp32/deterministic runs don't overwrite each other). Compare runs with
@@ -133,7 +135,7 @@ def compare_outputs(d, batch, out):
 
 
 # ----------------------------------------------------------------------------- main
-def main():
+def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--config', default='pcacc_py/configs/waymo/waymo.yaml')
     ap.add_argument('--ckpt', default='checkpoints/waymo.pth')
@@ -155,7 +157,8 @@ def main():
                          '(tools/live_view.py); frames are skipped while it draws')
     ap.add_argument('--view-pause', type=float, default=0.0,
                     help='with --view: untimed pause in seconds after each frame, to watch every frame')
-    args = ap.parse_args()
+    ap.add_argument('--no-summary', action='store_true', help='skip the summary table (bench.py prints its own)')
+    args = ap.parse_args(argv)
     os.chdir(REPO)
 
     if args.deterministic:
@@ -265,7 +268,7 @@ def main():
         print_report([c for c in cmp if c], args.variant, os.path.basename(args.compare.rstrip('/')))
 
     from tools.summarize import summarize
-    table = summarize([base + '.csv'])
+    table = summarize([base + '.csv']) if not args.no_summary else []
     if live:
         r = table[0] if table else {}
         live.finish(f"{len(frames)} frames x {args.passes} passes\ne2e median {r.get('e2e_ms')} ms, "

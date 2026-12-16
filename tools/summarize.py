@@ -4,6 +4,7 @@ For every (device, variant, precision): median ms per stage, e2e median / p90, F
 against a baseline run. Optionally writes the table as benchmark_results.csv.
 
 Examples:
+    python bench.py summary                       # every CSV in results/
     python tools/summarize.py results/*.csv
     python tools/summarize.py results/*.csv --baseline V0 --out benchmark_results.csv
 """
@@ -15,24 +16,28 @@ STAGES = ['preprocess', 'voxelize', 'h2d', 'pillar_enc', 'backbone', 'ego_motion
 EXTRA = ['tubenet']
 
 
-def load(paths):
+def load(paths, only=None):
     data = defaultdict(lambda: defaultdict(list))     # (device, variant, precision) -> stage -> [ms]
     frames = defaultdict(set)
     for p in paths:
         with open(p, newline='') as fh:
             for r in csv.DictReader(fh):
+                if only is not None and r['frame'] not in only:
+                    continue
                 key = (r['device'], r['variant'], r['precision'])
                 data[key][r['stage']].append(float(r['ms']))
                 frames[key].add(r['frame'])
     return data, frames
 
 
-def summarize(paths, baseline='V0', baseline_device=None, out=None):
-    data, frames = load(paths)
+def summarize(paths, baseline='V0', baseline_device=None, out=None, only=None):
+    """only: use only these frame ids ('000/0005'), e.g. the frames two runs have in common."""
+    data, frames = load(paths, only)
     if not data:
         print('no rows')
         return []
     base = [k for k in data if k[1] == baseline and (baseline_device is None or k[0] == baseline_device)]
+    base.sort(key=lambda k: (k[2] != 'tf32', k[2]))       # V0's reference precision is TF32 (like PyTorch's default)
     base_e2e = np.median(data[base[0]]['e2e']) if base else None
 
     table = []
@@ -72,6 +77,13 @@ def summarize(paths, baseline='V0', baseline_device=None, out=None):
           ' *tubenet is outside the C++ scope)')
     if base_e2e is None:
         print(f'(no {baseline} run found: speedup left empty)')
+    elif len(base) > 1:
+        print(f'(speedup vs {base[0][1]} {base[0][2]} on {base[0][0]})')
+    sets = {frozenset(f) for f in frames.values()}
+    if len(sets) > 1:
+        common = frozenset.intersection(*sets)
+        print(f'WARNING: the runs cover different frames ({len(common)} in common): their timings and the '
+              f'speedup compare different inputs. Run them on the same frames for a fair comparison.')
 
     if out:
         with open(out, 'w', newline='') as fh:
