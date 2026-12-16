@@ -1,12 +1,12 @@
 // Module tests: each one runs a single C++ module on the exact reference input of the original
-// model (data/<frame>/ref/, written by export/dump_reference.py) and compares the output.
+// model (data/<frame>/ref/, written by pcacc_py/dump_reference.py) and compares the output.
 //
 //   test_modules <test> <data_dir> [models_dir]
 //     test = preprocess | voxelize | pillar_mean | point_features | pillar_max_concat | bev
 //            | kabsch | warp_grids | point_select | cluster
 //            | pfn_engines | pillar_encoder | backbone | ego_ot | stpn | ego_sampling | pipeline (TensorRT builds only)
 //            | all
-//     models_dir (default: <data_dir>/../models) holds the .onnx files; engines are cached there.
+//     models_dir (default: <data_dir>/../../models, i.e. data/frames -> models/) holds the .onnx files; engines are cached there.
 // Exit code 0 = pass on every frame with a ref/ directory.
 #include <algorithm>
 #include <cmath>
@@ -578,13 +578,13 @@ int main(int argc, char** argv) {
   }
   std::string which = argv[1], data = argv[2];
 #ifdef PCACC_WITH_TENSORRT
-  g_models = argc > 3 ? argv[3] : data + "/../models";
+  g_models = argc > 3 ? argv[3] : data + "/../../models";
 #endif
   std::vector<Ref> refs;
   for (auto& d : list_frames(data))
     if (fs::is_directory(d + "/ref")) refs.push_back({d});
   if (refs.empty()) {
-    std::printf("no frames with ref/ in %s (run export/dump_reference.sh)\n", data.c_str());
+    std::printf("no frames with ref/ in %s (run pcacc_py/dump_reference.sh)\n", data.c_str());
     return 1;
   }
   bool all_ok = true;

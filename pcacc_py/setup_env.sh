@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Reproducible environment setup for PCAccumulation on modern NVIDIA GPUs
 # (tested: RTX 4060 Laptop / sm_89, driver 595, Ubuntu, system nvcc 12.4, gcc-13).
-# No sudo required. See INSTALL.md for the reasoning behind each step.
+# No sudo required. See ../INSTALL.md for the reasoning behind each step.
 #
-# Usage:   bash setup_env.sh
+# Usage:   bash pcacc_py/setup_env.sh      (creates venv_pcaccumulation/ at the repository root)
 # Override defaults with env vars, e.g.:
-#   VENV=myvenv HOST_GCC=12 CUDA_ARCH=8.6 bash setup_env.sh
+#   VENV=myvenv HOST_GCC=12 CUDA_ARCH=8.6 bash pcacc_py/setup_env.sh
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV="${VENV:-venv_pcaccumulation}"
 PYTHON="${PYTHON:-python3.10}"
 HOST_GCC="${HOST_GCC:-13}"                 # must be supported by your nvcc (nvcc 12.4 -> gcc <= 13)
@@ -48,7 +48,7 @@ PIP="$REPO/$VENV/bin/pip"
   --index-url "https://download.pytorch.org/whl/$TORCH_CUDA"
 "$PIP" install torch-scatter -f "$SCATTER_INDEX"
 
-# 4. Python dependencies used by main.py / libs / models / toolbox
+# 4. Python dependencies of the model (pcacc_py/), the export utility and the viewers (tools/)
 "$PIP" install "numpy<2" scipy scikit-learn pandas numba tqdm pyyaml tensorboardX \
   filterpy nestargs ipython open3d termcolor pyquaternion matplotlib \
   "onnx==1.17.0" "onnxruntime==1.20.1"
@@ -75,5 +75,5 @@ MAX_JOBS="${MAX_JOBS:-4}" pip install --no-build-isolation \
   git+https://github.com/mit-han-lab/torchsparse.git@v1.4.0
 
 # 7. Smoke test
-python check_env.py --no-frame
+python pcacc_py/check_env.py --no-frame
 echo ">> Done. Activate with: source $VENV/bin/activate"

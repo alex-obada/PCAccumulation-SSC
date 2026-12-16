@@ -1,12 +1,12 @@
 {
-  // ---- Python: reference model, benchmarks, export utility
+  // ---- Python: reference model (pcacc_py/), bench.py + tools/, export utility
   "python.defaultInterpreterPath": "${workspaceFolder}/venv_pcaccumulation/bin/python",
   "python.terminal.activateEnvironment": true,
-  // the scripts add these folders to sys.path at runtime; Pylance needs them spelled out
-  "python.analysis.extraPaths": ["${workspaceFolder}", "${workspaceFolder}/benchmarks", "${workspaceFolder}/export"],
+  // the scripts put pcacc_py/ (models, libs, toolbox, reference) and the repo root (tools/) on sys.path
+  "python.analysis.extraPaths": ["${workspaceFolder}/pcacc_py", "${workspaceFolder}"],
   "python.analysis.exclude": [
     "**/node_modules", "**/__pycache__", "**/.*",
-    "venv_*", "data", "pcacc_cpp/build", "pcacc_cpp/data", "snapshot", "results", "checkpoints"
+    "venv_*", "data", "models", "pcacc_cpp/build", "results", "checkpoints"
   ],
 
   // ---- C++ / CUDA: pcacc_cpp, IntelliSense from CMake (compile_commands.json)
@@ -24,9 +24,9 @@
   // ---- keep the big folders out of search / file watching
   "files.watcherExclude": {
     "**/venv_*/**": true, "**/.deps/**": true, "**/data/**": true,
-    "**/pcacc_cpp/build/**": true, "**/checkpoints/**": true, "**/snapshot/**": true
+    "**/pcacc_cpp/build/**": true, "**/checkpoints/**": true, "**/results/**": true, "**/models/**": true
   },
   "search.exclude": {
-    "**/venv_*": true, "**/.deps": true, "**/data": true, "**/pcacc_cpp/build": true, "**/*.onnx": true
+    "**/venv_*": true, "**/.deps": true, "**/data": true, "**/pcacc_cpp/build": true, "**/*.onnx": true, "**/results": true
   }
 }

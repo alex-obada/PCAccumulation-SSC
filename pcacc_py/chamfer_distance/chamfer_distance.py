@@ -1,10 +1,12 @@
 
+import os
+
 import torch
 
 from torch.utils.cpp_extension import load
 cd = load(name="cd",
-          sources=["chamfer_distance/chamfer_distance.cpp",
-                   "chamfer_distance/chamfer_distance.cu"])
+          sources=[os.path.join(os.path.dirname(os.path.abspath(__file__)), f)
+                   for f in ("chamfer_distance.cpp", "chamfer_distance.cu")])
 
 class ChamferDistanceFunction(torch.autograd.Function):
     @staticmethod

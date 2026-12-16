@@ -1,5 +1,5 @@
 #pragma once
-// The TensorRT parts of the pipeline, each with its fixed tensor names (export/export_onnx.py).
+// The TensorRT parts of the pipeline, each with its fixed tensor names (pcacc_py/export_onnx.py).
 #include <cuda_runtime.h>
 
 #include <string>

@@ -8,7 +8,7 @@ all frames with the current frame marked).
 It only reads files, so any implementation that writes the same formats can be viewed and
 compared side by side (Python V0, the C++/CUDA variants V1..V5, laptop or Jetson):
 
-  outputs dir   <dir>/<seq>_<frame>/ with binio .bin files (format in common/binio.py)
+  outputs dir   <dir>/<seq>_<frame>/ with binio .bin files (format in tools/binio.py)
                   points.bin       float32 [N, 3]   input points after crop + ground removal
                   mos_label.bin    int32   [N]      0 = static, 1 = moving
                   inst_label.bin   int32   [N]      0 = no object, 1..K = object ID
@@ -24,10 +24,10 @@ compared side by side (Python V0, the C++/CUDA variants V1..V5, laptop or Jetson
                 the median over passes is shown.
 
 Examples:
-    python benchmarks/viewer.py                                   # V0 outputs + all CSVs in results/
-    python benchmarks/viewer.py --outputs benchmarks/results/V0_outputs pcacc_cpp/out/V1_outputs \\
-        --csv benchmarks/results/V0_*.csv pcacc_cpp/out/V1_*.csv
-    python benchmarks/viewer.py --screenshot shot.png --frame 10  # render one frame to PNG and exit
+    python tools/viewer.py                                   # V0 outputs + all CSVs in results/
+    python tools/viewer.py --outputs results/V0_outputs results/V1_outputs \\
+        --csv results/V0_*.csv results/V1_*.csv
+    python tools/viewer.py --screenshot shot.png --frame 10  # render one frame to PNG and exit
 
 Keys (3D view focused): Left/Right = previous/next frame, Space = play/pause.
 """
@@ -44,9 +44,8 @@ import open3d.visualization.rendering as rendering  # pyright: ignore[reportMiss
 from matplotlib.patches import Rectangle
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
-from common.binio import read_bin  # noqa: E402
+from tools.binio import read_bin  # noqa: E402
 STAGES = ['preprocess', 'voxelize', 'h2d', 'pillar_enc', 'backbone', 'ego_motion', 'motion_seg', 'cluster']
 
 # categorical palette (dark-surface steps), fixed order: one hue per stage / per run / per object
@@ -546,7 +545,7 @@ class Viewer:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    res = os.path.join(REPO, 'benchmarks', 'results')
+    res = os.path.join(REPO, 'results')
     ap.add_argument('--outputs', nargs='*', help='outputs dirs (default: results/*_outputs)')
     ap.add_argument('--csv', nargs='*', help='benchmark CSVs (default: results/*.csv)')
     ap.add_argument('--frame', type=int, default=0, help='start at this frame index')

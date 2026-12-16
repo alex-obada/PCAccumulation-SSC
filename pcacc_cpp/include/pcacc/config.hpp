@@ -1,5 +1,5 @@
 #pragma once
-// Model / data constants (configs/waymo/waymo.yaml + configs/default.yaml).
+// Model / data constants (pcacc_py/configs/waymo/waymo.yaml + pcacc_py/configs/default.yaml).
 
 namespace pcacc {
 

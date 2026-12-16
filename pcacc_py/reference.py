@@ -1,10 +1,10 @@
 """The original Python model (V0) as the tools outside the upstream code use it.
 
-Shared by benchmarks/bench_v0.py (speed benchmark, reference outputs) and export/export_onnx.py
+Shared by pcacc_py/bench_v0.py (speed benchmark, reference outputs) and pcacc_py/export_onnx.py
 (ONNX export + verification), so both run exactly the same config, checkpoint, frames and
 preprocessing:
 
-  config      build_config()                      configs/waymo/waymo.yaml + derived fields
+  config      build_config()                      pcacc_py/configs/waymo/waymo.yaml + derived fields
   model       load_model()                        MotionNet + checkpoints/waymo.pth on the GPU
   frames      read_frame_list(), load_frame(), frame_id()
   preprocess  make_preprocessor(), preprocess_mask(), crop_and_remove_ground(),
@@ -13,7 +13,8 @@ preprocessing:
 The preprocessing reproduces BaseDataset.prep_input (libs/dataset.py) without augmentation, split
 into crop/ground removal and voxelisation so the two parts can be timed separately.
 
-Callers must have the repository root on sys.path (for libs/, toolbox/, models/).
+Callers must have pcacc_py/ on sys.path (for libs/, toolbox/, models/) and run with the repository root as
+working directory (default paths: checkpoints/, data/).
 """
 import os
 

@@ -38,22 +38,23 @@ Engines (B = 1, T = 5, C = 32, H = W = 288; N points, M pillars, K foreground po
             models/motionnet.py). The checkpoint was trained like that, so the wrapper reproduces it.
 
 Usage:
-    python export/export_onnx.py                          # export all + verify on the first frame
-    python export/export_onnx.py --frame 10 --out-dir pcacc_cpp/models
-    python export/export_onnx.py --only backbone stpn --no-verify
+    python pcacc_py/export_onnx.py                          # export all + verify on the first frame
+    python pcacc_py/export_onnx.py --frame 10 --out-dir models
+    python pcacc_py/export_onnx.py --only backbone stpn --no-verify
 """
 import argparse, copy, os, sys, time
 from typing import Any
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO)
+PY = os.path.dirname(os.path.abspath(__file__))              # pcacc_py/: models, libs, toolbox, reference
+REPO = os.path.dirname(PY)                                   # repo root: tools/, checkpoints/, data/, models/
+sys.path[:0] = [PY, REPO]
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch_scatter import scatter
 
-from common.reference import (build_config, load_model as load_reference_model, read_frame_list,
+from reference import (build_config, load_model as load_reference_model, read_frame_list,
                               load_frame, make_preprocessor, prepare_batch)
 from toolbox.utils import square_distance
 from toolbox.register_utils import kabsch_transformation_estimation
@@ -447,12 +448,12 @@ def verify(model, ex, specs, paths, rep):
 # ============================================================================ main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--config', default='configs/waymo/waymo.yaml')
+    ap.add_argument('--config', default='pcacc_py/configs/waymo/waymo.yaml')
     ap.add_argument('--ckpt', default='checkpoints/waymo.pth')
     ap.add_argument('--data-root', default='data')
     ap.add_argument('--frame-list', default='data/waymo/selected_frames.txt')
     ap.add_argument('--frame', type=int, default=0, help='index in the frame list used for tracing / verification')
-    ap.add_argument('--out-dir', default='pcacc_cpp/models')
+    ap.add_argument('--out-dir', default='models')
     ap.add_argument('--only', nargs='+', choices=ENGINES, help='export only these engines')
     ap.add_argument('--opset', type=int, default=17)
     ap.add_argument('--seed', type=int, default=0)

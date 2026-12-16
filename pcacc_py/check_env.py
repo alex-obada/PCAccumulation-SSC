@@ -1,20 +1,21 @@
 """Check the Python environment of the reference model (V0) and of the export / viewer tools.
 
-Run after `bash setup_env.sh`, on the laptop or on the Jetson (if V0 is profiled there):
+Run after `bash pcacc_py/setup_env.sh`, on the laptop or on the Jetson (if V0 is profiled there):
 
     source venv_pcaccumulation/bin/activate
-    python check_env.py                 # all checks, including one real frame if data/ exists
-    python check_env.py --no-frame      # skip the forward pass
+    python pcacc_py/check_env.py        # all checks, including one real frame if data/ exists
+    python pcacc_py/check_env.py --no-frame   # skip the forward pass
 
 Each check prints ok / FAIL / warn. Exit code 1 if any required check fails.
 Required: torch + CUDA, torch_scatter, torchsparse, numba, the model + checkpoint (this also
 JIT-compiles chamfer_distance/ on first use), and one forward pass when frames are available.
-Optional (warn only): onnx / onnxruntime (export/), open3d + matplotlib (viewers).
+Optional (warn only): onnx / onnxruntime (export_onnx.py), open3d + matplotlib (viewers).
 """
 import argparse, os, sys, time, traceback
 
-REPO = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, REPO)
+PY = os.path.dirname(os.path.abspath(__file__))              # pcacc_py/: models, libs, toolbox, reference
+REPO = os.path.dirname(PY)                                   # repo root: tools/, checkpoints/, data/, models/
+sys.path[:0] = [PY, REPO]
 
 FAILED = []
 
@@ -37,7 +38,7 @@ def check(name, fn, required=True):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--config', default='configs/waymo/waymo.yaml')
+    ap.add_argument('--config', default='pcacc_py/configs/waymo/waymo.yaml')
     ap.add_argument('--ckpt', default='checkpoints/waymo.pth')
     ap.add_argument('--data-root', default='data')
     ap.add_argument('--frame-list', default='data/waymo/selected_frames.txt')
@@ -113,7 +114,7 @@ def main():
     state = {}
 
     def model():
-        from common.reference import build_config, load_model
+        from reference import build_config, load_model
         assert os.path.isfile(args.ckpt), f'{args.ckpt} not found'
         state['cfg'] = build_config(args.config, 'test')
         state['model'] = load_model(state['cfg'], args.ckpt)
@@ -137,7 +138,7 @@ def main():
         print('\nReal frame')
 
         def forward():
-            from common.reference import read_frame_list, load_frame, make_preprocessor, prepare_batch
+            from reference import read_frame_list, load_frame, make_preprocessor, prepare_batch
             rel = read_frame_list(args.frame_list)[0]
             batch = prepare_batch(make_preprocessor(state['cfg']), load_frame(args.data_root, rel))
             torch.manual_seed(0)

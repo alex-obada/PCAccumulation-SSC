@@ -1,9 +1,9 @@
 """V0 speed benchmark: the original PyTorch model on the selected real frames.
 
-Writes benchmarks/results/<variant>_<precision>_<device>.csv with one row per (frame, pass, stage),
+Writes results/<variant>_<precision>_<device>.csv with one row per (frame, pass, stage),
 in the same schema the C++ benchmark will write, plus a matching _meta.json (precision in the name,
 so tf32 and fp32/deterministic runs don't overwrite each other). Compare runs with
-benchmarks/summarize.py.
+tools/summarize.py.
 
 Stages (same boundaries as the C++ pipeline):
     preprocess  crop + ground removal                  (CPU in V0)
@@ -19,34 +19,34 @@ Stages (same boundaries as the C++ pipeline):
     e2e_nosync  preprocess .. cluster, separate run with no per-stage syncs (real throughput)
 
 Examples:
-    python benchmarks/bench_v0.py                                    # full benchmark
-    python benchmarks/bench_v0.py --frames 20 --passes 1             # quick run
-    python benchmarks/bench_v0.py --frames 20 --passes 1 --view      # quick run with the live window
-    python benchmarks/bench_v0.py --deterministic --passes 1 --save-outputs benchmarks/results/V0_outputs
-    python benchmarks/bench_v0.py --deterministic --passes 1 --compare benchmarks/results/V0_outputs
+    python pcacc_py/bench_v0.py                                    # full benchmark
+    python pcacc_py/bench_v0.py --frames 20 --passes 1             # quick run
+    python pcacc_py/bench_v0.py --frames 20 --passes 1 --view      # quick run with the live window
+    python pcacc_py/bench_v0.py --deterministic --passes 1 --save-outputs results/V0_outputs
+    python pcacc_py/bench_v0.py --deterministic --passes 1 --compare results/V0_outputs
 """
 import argparse, csv, datetime, json, os, platform, re, subprocess, sys, time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO)
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+PY = os.path.dirname(os.path.abspath(__file__))              # pcacc_py/: models, libs, toolbox, reference
+REPO = os.path.dirname(PY)                                   # repo root: tools/, checkpoints/, data/, models/
+sys.path[:0] = [PY, REPO]
 
 import numpy as np
 import torch
 import torch.version
 
-from common.reference import (build_config, load_model, read_frame_list, load_frame, frame_id,
+from reference import (build_config, load_model, read_frame_list, load_frame, frame_id,
                               make_preprocessor, preprocess_mask, crop_and_remove_ground,
                               voxelize_and_collate, to_device)
-from common.binio import write_bin, read_bin
-from live_view import LiveViewClient, frame_message   # open3d is imported only in the window process
+from tools.binio import write_bin, read_bin
+from tools.live_view import LiveViewClient, frame_message   # open3d is imported only in the window process
 
 E2E_STAGES = ['preprocess', 'voxelize', 'h2d', 'pillar_enc', 'backbone', 'ego_motion', 'motion_seg', 'cluster']
 CSV_FIELDS = ['variant', 'device', 'precision', 'frame', 'pass', 'stage', 'ms', 'n_points', 'n_pillars', 'n_fg_points']
 
 
 # ----------------------------------------------------------------------------- setup
-# config, model, frames and preprocessing: common/reference.py (shared with export/export_onnx.py)
+# config, model, frames and preprocessing: pcacc_py/reference.py (shared with pcacc_py/export_onnx.py)
 def device_name():
     p = torch.cuda.get_device_properties(0)
     return f'{p.name} (sm_{p.major}{p.minor})'
@@ -143,7 +143,7 @@ def compare_outputs(d, batch, out):
 # ----------------------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--config', default='configs/waymo/waymo.yaml')
+    ap.add_argument('--config', default='pcacc_py/configs/waymo/waymo.yaml')
     ap.add_argument('--ckpt', default='checkpoints/waymo.pth')
     ap.add_argument('--data-root', default='data')
     ap.add_argument('--frame-list', default='data/waymo/selected_frames.txt')
@@ -157,10 +157,10 @@ def main():
                     help='cudnn.deterministic, no cudnn.benchmark, no TF32 (for --save-outputs/--compare)')
     ap.add_argument('--save-outputs', help='write poses / labels per frame (pass 0) into this folder')
     ap.add_argument('--compare', help='compare outputs (pass 0) against a folder from --save-outputs')
-    ap.add_argument('--out-dir', default='benchmarks/results')
+    ap.add_argument('--out-dir', default='results')
     ap.add_argument('--view', action='store_true',
                     help='live window: input sweeps, output segmentation and statistics per frame '
-                         '(benchmarks/live_view.py); frames are skipped while it draws')
+                         '(tools/live_view.py); frames are skipped while it draws')
     ap.add_argument('--view-pause', type=float, default=0.0,
                     help='with --view: untimed pause in seconds after each frame, to watch every frame')
     args = ap.parse_args()
@@ -281,7 +281,7 @@ def main():
             print(f'  min / mean instance ARI    {min(c["inst_ari"] for c in ok):.4f} / '
                   f'{np.mean([c["inst_ari"] for c in ok]):.4f}')
 
-    from summarize import summarize
+    from tools.summarize import summarize
     table = summarize([base + '.csv'])
     if live:
         r = table[0] if table else {}

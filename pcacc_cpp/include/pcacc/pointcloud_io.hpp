@@ -1,5 +1,5 @@
 #pragma once
-// .bin tensor files shared with the Python tools (common/binio.py), little endian:
+// .bin tensor files shared with the Python tools (tools/binio.py), little endian:
 //   int32 dtype (0 = float32, 1 = int32), int32 ndim, int32 dims[ndim], data in C order.
 #include <cstdint>
 #include <string>
@@ -33,7 +33,7 @@ inline void write_bin(const std::string& path, const std::vector<int32_t>& v, co
   write_bin(path, DType::I32, shape, v.data());
 }
 
-// One input frame (export/dump_reference.py): all points of the 5 sweeps, before preprocessing.
+// One input frame (pcacc_py/dump_reference.py): all points of the 5 sweeps, before preprocessing.
 struct Frame {
   std::string name;               // "<seq>_<frame>", e.g. "000_0005"
   std::vector<float> xyzt;        // [Nr, 4]: x, y, z, sweep index (as float)

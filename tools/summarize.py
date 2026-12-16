@@ -4,8 +4,8 @@ For every (device, variant, precision): median ms per stage, e2e median / p90, F
 against a baseline run. Optionally writes the table as benchmark_results.csv.
 
 Examples:
-    python benchmarks/summarize.py benchmarks/results/*.csv
-    python benchmarks/summarize.py benchmarks/results/*.csv --baseline V0 --out benchmark_results.csv
+    python tools/summarize.py results/*.csv
+    python tools/summarize.py results/*.csv --baseline V0 --out benchmark_results.csv
 """
 import argparse, csv
 from collections import defaultdict

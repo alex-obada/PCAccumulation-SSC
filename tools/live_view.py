@@ -15,7 +15,7 @@ Layout:
   panel   benchmark progress, Pause / Step, input + output statistics, per-stage latency of this
           frame, e2e latency over the frames, running median / FPS
 
-Charts, colors and the per-frame statistics reuse benchmarks/viewer.py (unchanged), so the live
+Charts, colors and the per-frame statistics reuse tools/viewer.py (unchanged), so the live
 window and the offline viewer look the same.
 
 Only numpy is imported at module level: the benchmark process never loads Open3D.
@@ -121,7 +121,7 @@ class _LiveWindow:
         import open3d as o3d
         import open3d.visualization.gui as gui  # pyright: ignore[reportMissingImports]
         import open3d.visualization.rendering as rendering  # pyright: ignore[reportMissingImports]
-        import viewer as V                                  # benchmarks/viewer.py, used read-only
+        from tools import viewer as V                                  # tools/viewer.py, used read-only
         self.o3d, self.gui, self.V = o3d, gui, V
         self.q, self.tq, self.ready, self.paused, self.step = q, tq, ready, paused, step
         self.frame_ids = frame_ids

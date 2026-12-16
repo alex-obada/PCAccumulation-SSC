@@ -2,7 +2,7 @@
 original model for the C++ module tests (Phase 0, steps 1 and 3).
 
 The .npz frames use pickle, so the C++ program never reads them. This script writes, per frame,
-a directory  <out>/<seq>_<frame>/  with files in the common/binio.py format:
+a directory  <out>/<seq>_<frame>/  with files in the tools/binio.py format:
 
   inputs (every selected frame)
     raw_points.bin   [Nr, 3] f32   all points of the 5 sweeps, before crop / ground removal
@@ -41,22 +41,22 @@ a directory  <out>/<seq>_<frame>/  with files in the common/binio.py format:
     stpn_mos.bin [K, 2] f32, stpn_offset.bin [K, 2] f32   original outputs
 
 Usage:
-    python export/dump_reference.py                        # inputs for all frames, ref for 3
-    python export/dump_reference.py --ref 0 50 100 --only-ref
-    bash export/dump_reference.sh ...                      # same, with the venv activated
+    python pcacc_py/dump_reference.py                        # inputs for all frames, ref for 3
+    python pcacc_py/dump_reference.py --ref 0 50 100 --only-ref
+    bash pcacc_py/dump_reference.sh ...                      # same, with the venv activated
 """
 import argparse, os, sys, time
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO)
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+PY = os.path.dirname(os.path.abspath(__file__))              # pcacc_py/: models, libs, toolbox, reference
+REPO = os.path.dirname(PY)                                   # repo root: tools/, checkpoints/, data/, models/
+sys.path[:0] = [PY, REPO]
 
 import numpy as np
 import torch
 from torch_scatter import scatter
 
-from common.binio import write_bin
-from common.reference import (build_config, read_frame_list, load_frame, frame_id, make_preprocessor,
+from tools.binio import write_bin
+from reference import (build_config, read_frame_list, load_frame, frame_id, make_preprocessor,
                               prepare_batch)
 from models.pillar_encoder import scatter_point_pillar
 from export_onnx import load_model, run_and_capture, build_example_inputs, pfn_point_features, PfnA, PfnB, PfnC
@@ -138,11 +138,11 @@ def dump_ref(d, model, batch):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--config', default='configs/waymo/waymo.yaml')
+    ap.add_argument('--config', default='pcacc_py/configs/waymo/waymo.yaml')
     ap.add_argument('--ckpt', default='checkpoints/waymo.pth')
     ap.add_argument('--data-root', default='data')
     ap.add_argument('--frame-list', default='data/waymo/selected_frames.txt')
-    ap.add_argument('--out', default='pcacc_cpp/data')
+    ap.add_argument('--out', default='data/frames')
     ap.add_argument('--frames', type=int, nargs='+', help='indices in the frame list to convert (default: all)')
     ap.add_argument('--ref', type=int, nargs='*', default=[0, 1, 2],
                     help='indices to also dump reference outputs for (default: 0 1 2)')

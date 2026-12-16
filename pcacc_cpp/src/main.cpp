@@ -1,8 +1,9 @@
 // pcacc: reads the selected frames, runs the pipeline, prints per-stage timings.
 //
 //   pcacc [--data <dir>] [--models <dir>] [--precision fp32|tf32|fp16] [--frames <k>] [--dump <dir>]
-//     --data      frame directories from export/dump_reference.py (default: data)
-//     --models    .onnx folder; built engines are cached there (default: models)
+//     --data      frame directories from pcacc_py/dump_reference.py (default: <repo>/data/frames)
+//     --models    .onnx folder; built engines are cached there (default: <repo>/models)
+//                 (<repo> = two levels above the executable, i.e. pcacc_cpp/build/..)
 //     --precision TensorRT precision (default fp32 = strict fp32, TF32 off)
 //     --frames  run only the first k frames
 //     --dump    write the intermediate outputs (points, p2v, pfn features) per frame
@@ -45,7 +46,9 @@ void dump(const Pipeline& p, const FrameResult& r, const std::string& dir) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string data = "data", models = "models", precision = "fp32", dump_dir;
+  std::error_code ec;   // repo root = pcacc_cpp/build/pcacc -> ../..
+  const fs::path repo = fs::canonical("/proc/self/exe", ec).parent_path().parent_path().parent_path();
+  std::string data = (repo / "data" / "frames").string(), models = (repo / "models").string(), precision = "fp32", dump_dir;
   int max_frames = -1;
   for (int i = 1; i < argc; ++i) {
     auto arg = [&](const char* name) { return !std::strcmp(argv[i], name) && i + 1 < argc; };
@@ -64,7 +67,7 @@ int main(int argc, char** argv) {
   auto dirs = list_frames(data);
   if (max_frames >= 0 && size_t(max_frames) < dirs.size()) dirs.resize(max_frames);
   if (dirs.empty()) {
-    std::fprintf(stderr, "no frames in %s (run export/dump_reference.sh)\n", data.c_str());
+    std::fprintf(stderr, "no frames in %s (run pcacc_py/dump_reference.sh)\n", data.c_str());
     return 1;
   }
   std::vector<Frame> frames;

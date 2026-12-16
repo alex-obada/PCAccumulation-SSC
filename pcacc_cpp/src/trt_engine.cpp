@@ -90,7 +90,7 @@ TrtEngine::TrtEngine(const std::string& models_dir, const EngineSpec& spec) : sp
     if (!engine_) std::fprintf(stderr, "%s: cached engine unusable, rebuilding\n", engine_path_.c_str());
   }
   if (!engine_) {
-    if (!have_onnx) fail(onnx_path + " not found (run export/export_models.sh)");
+    if (!have_onnx) fail(onnx_path + " not found (run pcacc_py/export_models.sh)");
     auto t0 = std::chrono::steady_clock::now();
     auto blob = build(onnx_path);
     build_s_ = std::chrono::duration<float>(std::chrono::steady_clock::now() - t0).count();

@@ -41,7 +41,7 @@ class MotionNet(nn.Module):
         # per-instance motion modelling
         self.reconstructor = AlignNet(cfg)
 
-        # optional stage timer (benchmarks/bench_v0.py); None = no-op
+        # optional stage timer (pcacc_py/bench_v0.py); None = no-op
         self.timer = None
 
     def _mark(self, stage):

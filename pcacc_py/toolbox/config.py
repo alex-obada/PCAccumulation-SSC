@@ -116,7 +116,10 @@ def parse_extra_args(extra_args):
 
     return override_config
 
-def get_config(path, default_path='configs/default.yaml'):
+_DEFAULT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'configs', 'default.yaml')
+
+
+def get_config(path, default_path=_DEFAULT):
     ''' 
     Loads config file.
     

@@ -3,7 +3,7 @@
 //
 // h2d -> preprocess -> voxelize -> pillar_enc (PFN features, pfn_a/b/c engines, BEV scatter) -> backbone
 // -> ego_motion (sampling, ego_ot engine, Kabsch) -> motion_seg (warp grids, foreground points, stpn engine)
-// -> cluster (DBSCAN). Stage names = benchmarks/bench_v0.py. Without TensorRT only the CUDA stages up to
+// -> cluster (DBSCAN). Stage names = pcacc_py/bench_v0.py. Without TensorRT only the CUDA stages up to
 // the PFN features run.
 #include <memory>
 #include <string>
@@ -21,7 +21,7 @@
 namespace pcacc {
 
 struct StageTime {
-  std::string stage;   // same names as benchmarks/bench_v0.py
+  std::string stage;   // same names as pcacc_py/bench_v0.py
   float ms;
 };
 
