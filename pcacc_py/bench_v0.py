@@ -38,7 +38,8 @@ import torch.version
 from reference import (build_config, load_model, read_frame_list, load_frame, frame_id,
                               make_preprocessor, preprocess_mask, crop_and_remove_ground,
                               voxelize_and_collate, to_device)
-from tools.binio import write_bin, read_bin
+from tools.binio import write_bin
+from tools.compare import load_outputs, frame_metrics, print_report
 from tools.live_view import LiveViewClient, frame_message   # open3d is imported only in the window process
 
 E2E_STAGES = ['preprocess', 'voxelize', 'h2d', 'pillar_enc', 'backbone', 'ego_motion', 'motion_seg', 'cluster']
@@ -122,22 +123,13 @@ def save_outputs(d, batch, out):
 
 
 def compare_outputs(d, batch, out):
-    from sklearn.metrics import adjusted_rand_score
-    ref_pts = read_bin(os.path.join(d, 'points.bin'))
-    pts = batch['input_points'].numpy()
-    if ref_pts.shape != pts.shape or not np.array_equal(ref_pts, pts):
-        return {'input_mismatch': 1}
-    poses = out['ego_motion_est'][0].float().cpu().numpy()
-    ref_poses = read_bin(os.path.join(d, 'poses.bin'))
-    mos = out['mos_est'].argmax(1).cpu().numpy()
-    inst = out['inst_labels_est'].cpu().numpy()
-    return {
-        'input_mismatch': 0,
-        'pose_trans_diff_cm': float(np.abs(poses[:, :3, 3] - ref_poses[:, :3, 3]).max() * 100),
-        'pose_rot_diff': float(np.abs(poses[:, :3, :3] - ref_poses[:, :3, :3]).max()),
-        'mos_agree': float((mos == read_bin(os.path.join(d, 'mos_label.bin'))).mean()),
-        'inst_ari': float(adjusted_rand_score(read_bin(os.path.join(d, 'inst_label.bin')), inst)),
-    }
+    """Metrics of this frame against a saved outputs folder (tools/compare.py)."""
+    ref = load_outputs(d)
+    if ref is None:
+        return None
+    run = {'points': batch['input_points'].numpy(), 'poses': out['ego_motion_est'][0].float().cpu().numpy(),
+           'mos_label': out['mos_est'].argmax(1).cpu().numpy(), 'inst_label': out['inst_labels_est'].cpu().numpy()}
+    return {'frame': os.path.basename(d), **frame_metrics(run, ref)}
 
 
 # ----------------------------------------------------------------------------- main
@@ -269,17 +261,8 @@ def main():
     if trans_err:
         print(f'ego-motion translation error vs GT (sanity): {np.mean(trans_err):.3f} m')
 
-    if cmp:
-        bad = sum(c['input_mismatch'] for c in cmp)
-        ok = [c for c in cmp if not c['input_mismatch']]
-        print(f'\ncompare vs {args.compare}: {len(ok)} frames ({bad} with different input points)')
-        if ok:
-            print(f'  max pose translation diff  {max(c["pose_trans_diff_cm"] for c in ok):.4f} cm')
-            print(f'  max pose rotation diff     {max(c["pose_rot_diff"] for c in ok):.2e}')
-            print(f'  min / mean MOS agreement   {min(c["mos_agree"] for c in ok) * 100:.3f} % / '
-                  f'{np.mean([c["mos_agree"] for c in ok]) * 100:.3f} %')
-            print(f'  min / mean instance ARI    {min(c["inst_ari"] for c in ok):.4f} / '
-                  f'{np.mean([c["inst_ari"] for c in ok]):.4f}')
+    if args.compare:
+        print_report([c for c in cmp if c], args.variant, os.path.basename(args.compare.rstrip('/')))
 
     from tools.summarize import summarize
     table = summarize([base + '.csv'])
