@@ -51,7 +51,7 @@ Pipeline::Pipeline(int max_raw_points)
     : max_points_(max_raw_points), raw_(max_raw_points), points_(max_raw_points), mean_(size_t(max_raw_points) * 3),
       feats_(size_t(max_raw_points) * kPfnIn), pre_(max_raw_points), vox_(max_raw_points)
 #ifdef PCACC_WITH_TENSORRT
-      , selector_(max_raw_points)
+      , selector_(max_raw_points), cluster_(max_raw_points)
 #endif
 {
   CUDA_CHECK(cudaStreamCreate(&stream_));
@@ -90,6 +90,7 @@ Pipeline::Pipeline(int max_raw_points)
   offset_.reset(n * 2);
   offset_full_.reset(n * 2);
   mos_label_.reset(n);
+  inst_.reset(n);
   stpn_ = std::make_unique<Stpn>(models_dir, precision);
   CUDA_CHECK(cudaStreamSynchronize(stream_));
 #endif
@@ -154,13 +155,12 @@ FrameResult Pipeline::run(const Frame& f) {
   scatter_motion(mos_.get(), offset_.get(), fg_idx_.get(), k, r.n_points, mos_label_.get(), offset_full_.get(),
                  stream_);
   tm.mark("motion_seg");
-  {
-    std::vector<int> mos(r.n_points);
-    CUDA_CHECK(cudaMemcpyAsync(mos.data(), mos_label_.get(), sizeof(int) * mos.size(), cudaMemcpyDeviceToHost,
-                               stream_));
-    CUDA_CHECK(cudaStreamSynchronize(stream_));
-    r.n_moving = int(std::count(mos.begin(), mos.end(), 1));
-  }
+
+  // instance clustering of the moving points
+  r.n_objects = cluster_.run(transformed_.get(), mos_label_.get(), offset_full_.get(), r.n_points, inst_.get(),
+                             stream_);
+  r.n_moving = cluster_.last_num_moving();
+  tm.mark("cluster");
 #endif
 
   r.times = tm.read();

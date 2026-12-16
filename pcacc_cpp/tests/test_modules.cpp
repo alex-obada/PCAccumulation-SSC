@@ -3,7 +3,7 @@
 //
 //   test_modules <test> <data_dir> [models_dir]
 //     test = preprocess | voxelize | pillar_mean | point_features | pillar_max_concat | bev
-//            | kabsch | warp_grids | point_select
+//            | kabsch | warp_grids | point_select | cluster
 //            | pfn_engines | pillar_encoder | backbone | ego_ot | stpn | ego_sampling | pipeline (TensorRT builds only)
 //            | all
 //     models_dir (default: <data_dir>/../models) holds the .onnx files; engines are cached there.
@@ -354,6 +354,24 @@ void test_point_select(const Ref& r, Check& ck) {
   expect_close(ck, "fg points", got.data(), ref.as<float>(), ref.numel(), 1e-6, 1e-5);
 }
 
+// reference motion labels and offsets -> instance labels (same partition as sklearn's DBSCAN)
+void test_cluster(const Ref& r, Check& ck) {
+  PillarFixture fx(r);
+  auto seg = upload<float>(r.t("fb_seg"), fx.g.s);
+  auto mos = upload<int>(r.t("mos_label"), fx.g.s);
+  auto off = upload<float>(r.t("offset_est"), fx.g.s);
+  DeviceBuffer<float> tr(size_t(fx.n) * 3), fg(size_t(fx.n) * 3);
+  DeviceBuffer<int> idx(fx.n), inst(fx.n);
+  PointSelector(fx.n).run(fx.pts.get(), fx.n, fx.p, seg.get(), r.t("poses_est").as<float>(), tr.get(), fg.get(),
+                          idx.get(), fx.g.s);
+  Clusterer cl(fx.n);
+  int k = cl.run(tr.get(), mos.get(), off.get(), fx.n, inst.get(), fx.g.s);
+  std::printf("    moving %d -> %d voxels -> %d objects\n", cl.last_num_moving(), cl.last_num_voxels(), k);
+  auto got = inst.download(fx.n, fx.g.s);
+  HostTensor ref = r.t("inst_label");
+  expect_labels(ck, "inst_label", got.data(), ref.as<int32_t>(), fx.n, 0.999, 0.999);
+}
+
 #ifdef PCACC_WITH_TENSORRT
 // ---------------------------------------------------------------- TensorRT modules (strict fp32)
 std::string g_models;
@@ -513,7 +531,7 @@ void test_ego_sampling(const Ref& r, Check& ck) {
   }
 }
 
-// the whole pipeline on the raw frame, ego-motion draws replayed: poses and motion labels
+// the whole pipeline on the raw frame, ego-motion draws replayed: poses, motion and instance labels
 void test_pipeline(const Ref& r, Check& ck) {
   static Pipeline pipe(1 << 20, g_models, Precision::FP32);
   Frame f = load_frame(r.dir);
@@ -521,14 +539,17 @@ void test_pipeline(const Ref& r, Check& ck) {
   FrameResult res = pipe.run(f);
   pipe.set_ego_replay({});
   const int n = res.n_points;
-  std::printf("    N %d  fg %d  moving %d  e2e %.1f ms\n", n, res.n_fg, res.n_moving, res.e2e_ms());
-  HostTensor rmos = r.t("mos_label");
+  std::printf("    N %d  fg %d  moving %d  objects %d  e2e %.1f ms\n", n, res.n_fg, res.n_moving, res.n_objects,
+              res.e2e_ms());
+  HostTensor rmos = r.t("mos_label"), rinst = r.t("inst_label");
   expect_eq(ck, "N", n, rmos.dim(0));
   if (n != rmos.dim(0)) return;
   expect_poses(ck, "poses", res.poses, r.t("poses_est").as<float>(), kT, 0.01, 1e-3);   // within 1 cm
-  std::vector<int32_t> mos(n);
+  std::vector<int32_t> mos(n), inst(n);
   CUDA_CHECK(cudaMemcpy(mos.data(), pipe.mos_label(), sizeof(int) * n, cudaMemcpyDeviceToHost));
+  CUDA_CHECK(cudaMemcpy(inst.data(), pipe.inst_label(), sizeof(int) * n, cudaMemcpyDeviceToHost));
   expect_labels(ck, "mos_label", mos.data(), rmos.as<int32_t>(), n, 0.99, 0.0);
+  expect_labels(ck, "inst_label", inst.data(), rinst.as<int32_t>(), n, 0.99, 0.99);
 }
 #endif
 
@@ -537,7 +558,7 @@ const std::map<std::string, std::function<void(const Ref&, Check&)>> kTests = {
     {"pillar_mean", test_pillar_mean},       {"point_features", test_point_features},
     {"pillar_max_concat", test_pillar_max_concat}, {"bev", test_bev},
     {"kabsch", test_kabsch},                 {"warp_grids", test_warp_grids},
-    {"point_select", test_point_select},
+    {"point_select", test_point_select},     {"cluster", test_cluster},
 #ifdef PCACC_WITH_TENSORRT
     {"pfn_engines", test_pfn_engines},       {"pillar_encoder", test_pillar_encoder},
     {"backbone", test_backbone},             {"ego_ot", test_ego_ot},

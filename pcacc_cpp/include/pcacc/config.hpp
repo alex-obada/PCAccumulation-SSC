@@ -27,8 +27,14 @@ constexpr int kEgoPairs = kT - 1;
 constexpr int kEgoPoints = 1024;
 // max transport distance per pair: (i + 1) / freq * max_speed = 3, 6, 9, 12 m (freq 10 Hz, 30 m/s)
 constexpr float kEgoFreq = 10.f, kEgoMaxSpeed = 30.f;
-// STPN only runs with more than this many foreground points (MIN_POINTS in models/motionnet.py)
+// STPN and clustering only run with more than this many points (MIN_POINTS in models/motionnet.py,
+// min_p_cluster in the config)
 constexpr int kMinPoints = 15;
+// clustering of the moving points (models/cluster.py, use_offset = True): voxel downsampling at 0.05 m,
+// then DBSCAN in the xy plane; clusters with fewer than kMinPoints downsampled points are dropped
+constexpr float kClusterVoxel = 0.05f;
+constexpr double kDbscanEps = 0.4;
+constexpr int kDbscanMinSamples = 5;
 // stpn: K foreground points (0-348k on the selected frames). Above 400k a tactic needs > 1 GB of
 // builder workspace; larger K is processed in chunks of kStpnMaxPoints (per-point outputs are independent).
 constexpr int kStpnOptPoints = 80000;

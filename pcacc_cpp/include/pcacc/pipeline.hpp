@@ -2,8 +2,8 @@
 // Module order, GPU buffers (allocated once, at the maximum frame size) and the CUDA stream.
 //
 // h2d -> preprocess -> voxelize -> pillar_enc (PFN features, pfn_a/b/c engines, BEV scatter) -> backbone
-// -> ego_motion (sampling, ego_ot engine, Kabsch) -> motion_seg (warp grids, foreground points, stpn engine).
-// Stage names = benchmarks/bench_v0.py. Without TensorRT only the CUDA stages up to
+// -> ego_motion (sampling, ego_ot engine, Kabsch) -> motion_seg (warp grids, foreground points, stpn engine)
+// -> cluster (DBSCAN). Stage names = benchmarks/bench_v0.py. Without TensorRT only the CUDA stages up to
 // the PFN features run.
 #include <memory>
 #include <string>
@@ -28,7 +28,7 @@ struct StageTime {
 struct FrameResult {
   int n_raw = 0, n_points = 0, n_pillars = 0;
   int n_fg = 0;              // foreground points (STPN runs on them when there are more than 15)
-  int n_moving = 0;          // points labelled moving
+  int n_moving = 0, n_objects = 0;
   float poses[kT * 16] = {}; // estimated ego poses, sweep t -> anchor, row-major 4x4
   std::vector<StageTime> times;
   float e2e_ms() const;
@@ -66,6 +66,7 @@ class Pipeline {
   const float* transformed() const { return transformed_.get(); }      // [N, 3] in the anchor frame
   const int* mos_label() const { return mos_label_.get(); }            // [N] 1 = moving
   const float* offset() const { return offset_full_.get(); }           // [N, 2]
+  const int* inst_label() const { return inst_.get(); }                // [N] 0 = none, 1..K
 #endif
 
  private:
@@ -89,8 +90,10 @@ class Pipeline {
   // motion segmentation
   PointSelector selector_;
   DeviceBuffer<float> grids_, transformed_, fg_points_, mos_, offset_, offset_full_;
-  DeviceBuffer<int> fg_idx_, mos_label_;
+  DeviceBuffer<int> fg_idx_, mos_label_, inst_;
   std::unique_ptr<Stpn> stpn_;
+  // clustering
+  Clusterer cluster_;
 #endif
 };
 

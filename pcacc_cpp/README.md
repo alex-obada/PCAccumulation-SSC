@@ -33,7 +33,7 @@ In VS Code, CMake Tools picks the presets up and IntelliSense uses `build/compil
 ctest --preset laptop                            # or: ./build/test_modules all data models
 ```
 
-The pipeline runs h2d, preprocess, voxelize, pillar_enc, backbone, ego_motion and motion_seg (stage names =
+The pipeline runs h2d, preprocess, voxelize, pillar_enc, backbone, ego_motion, motion_seg and cluster (stage names =
 `benchmarks/bench_v0.py`). Ego-motion draws its 1024 points per side at random (fixed seed); the `pipeline`
 test replays the original's draws instead and must then match it exactly.
 
@@ -53,5 +53,6 @@ test replays the original's draws instead and must then match it exactly.
 | ego-motion: background candidates, sampling, gather | `src/cuda/ego_motion.cu` | exact ego_ot inputs with the replayed draws (coords ≤ 1.3e-5, feats ≤ 6e-6) |
 | weighted Kabsch (Eigen, CPU) | `src/kabsch.cpp` | poses ≤ 6e-6 m, rotation ≤ 1e-6 |
 | warp grids, points to anchor frame, foreground selection | `src/cuda/warp.cu` | grids ≤ 2.4e-7, same K and order, points ≤ 3.8e-6 |
-| pipeline up to motion segmentation (raw frame -> poses + mos, replayed draws) | `src/pipeline.cpp` | poses ≤ 6e-6 m, mos labels 100 % identical |
-| clustering (DBSCAN) | | todo (week 10) |
+| clustering (voxel downsampling + DBSCAN) | `src/cuda/dbscan.cu` | 100 % identical labels and numbering |
+| full pipeline (raw frame -> labels, replayed draws) | `src/pipeline.cpp` | poses ≤ 6e-6 m, mos and inst labels 100 % identical |
+| TubeNet (per-object motion) | | optional, not started |

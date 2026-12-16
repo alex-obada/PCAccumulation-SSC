@@ -131,4 +131,32 @@ class PointSelector {
 void scatter_motion(const float* mos, const float* offset, const int* fg_idx, int k, int n, int* mos_label,
                     float* offset_full, cudaStream_t s);
 
+// ---------------------------------------------------------------- dbscan.cu (module 8)
+// Instance clustering of the moving points (models/cluster.py, use_offset = True):
+//   moving points + predicted offset (x, y) -> voxel downsampling at 0.05 m (first point per voxel, voxels
+//   in lexicographic (x, y, z) order like torchsparse's sparse_quantize) -> z = 0 -> DBSCAN (eps 0.4,
+//   min_samples 5) -> drop clusters with < 15 points -> labels 1..K -> back to every moving point.
+// Union-find links every core point to the smallest index of its component, which is the order in
+// which sklearn discovers the clusters, and a border point joins its earliest cluster like in sklearn:
+// the numbering matches the original except for points that round differently.
+class Clusterer {
+ public:
+  explicit Clusterer(int max_points);
+  // inst_label [N]: 0 = no object, 1..K; returns K (synchronizes)
+  int run(const float* transformed, const int* mos_label, const float* offset, int n, int* inst_label,
+          cudaStream_t s);
+  int last_num_moving() const { return num_moving_; }   // moving points of the last run
+  int last_num_voxels() const { return num_voxels_; }   // their downsampled representatives
+
+ private:
+  int max_points_, num_moving_ = 0, num_voxels_ = 0;
+  DeviceBuffer<uint8_t> flags_, temp_;
+  DeviceBuffer<int> moving_idx_, d_count_, order_, order_sorted_, head_, inverse_;
+  DeviceBuffer<uint64_t> keys_, keys_sorted_;
+  DeviceBuffer<float2> xy_, vxy_;
+  DeviceBuffer<uint32_t> cell_keys_, cell_keys_sorted_, cell_unique_;
+  DeviceBuffer<int> cell_vals_, cell_vals_sorted_, cell_start_, n_cells_;
+  DeviceBuffer<int> nbr_count_, parent_, label_, size_, number_;
+};
+
 }  // namespace pcacc
