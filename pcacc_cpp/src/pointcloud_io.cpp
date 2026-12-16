@@ -90,9 +90,10 @@ Frame load_frame(const std::string& dir) {
   return fr;
 }
 
-std::vector<std::string> list_frames(const std::string& data_dir) {
+std::vector<std::string> list_frames(const std::string& data_dir, const std::string& list_file) {
   std::vector<std::string> out;
-  std::ifstream fl(data_dir + "/frames.txt");
+  std::ifstream fl(list_file.empty() ? data_dir + "/frames.txt" : list_file);
+  if (!list_file.empty() && !fl) throw std::runtime_error("cannot read " + list_file);
   std::string line;
   while (std::getline(fl, line))
     if (!line.empty()) out.push_back(data_dir + "/" + line);

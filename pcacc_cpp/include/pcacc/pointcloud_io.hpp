@@ -42,7 +42,8 @@ struct Frame {
 };
 
 Frame load_frame(const std::string& dir);
-// Frame directories listed in <data_dir>/frames.txt (or every subdirectory with raw_points.bin).
-std::vector<std::string> list_frames(const std::string& data_dir);
+// Frame directories listed in list_file (one <seq>_<frame> name per line), by default <data_dir>/frames.txt,
+// or else every subdirectory with raw_points.bin.
+std::vector<std::string> list_frames(const std::string& data_dir, const std::string& list_file = "");
 
 }  // namespace pcacc
