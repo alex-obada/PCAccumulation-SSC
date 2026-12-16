@@ -47,7 +47,10 @@ void PillarEncoder::run(const float* features, int n, const Pillars& p, float* p
 
 Backbone::Backbone(const std::string& models_dir, Precision p) : engine(models_dir, EngineSpec{"backbone", p, {}}) {}
 
-EgoOT::EgoOT(const std::string& models_dir, Precision p) : engine(models_dir, EngineSpec{"ego_ot", p, {}}) {}
+// ego_ot stays FP32 under FP16: the Sinkhorn affinity is precision-sensitive (exp of distances), the engine takes
+// ~1.3 ms, and TensorRT 10.3 spent > 5 min of CPU building it in FP16 without finishing.
+EgoOT::EgoOT(const std::string& models_dir, Precision p)
+    : engine(models_dir, EngineSpec{"ego_ot", p == Precision::FP16 ? Precision::FP32 : p, {}}) {}
 
 void EgoOT::run(const float* feats_s, const float* feats_t, const float* coor_s, const float* coor_t,
                 const float* max_dist, float* weighted_t, float* weights, cudaStream_t s) {
